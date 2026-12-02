@@ -9,10 +9,14 @@ export const auth = betterAuth({
   baseURL:
     process.env.BETTER_AUTH_URL ??
     process.env.NEXT_PUBLIC_APP_URL ??
-    "http://localhost:3000",
+    "https://academic-management-system-5r7a.vercel.app",
   secret: process.env.BETTER_AUTH_SECRET,
+  trustedOrigins: [
+  "https://academic-management-system-5r7a.vercel.app",
+  ],
   database: prismaAdapter(prisma, {
     provider: "postgresql",
+    
   }),
   emailAndPassword: {
     enabled: true,

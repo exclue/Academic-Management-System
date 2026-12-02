@@ -100,7 +100,7 @@ export async function POST(request: Request) {
 
     // 1. Production Object Storage (Vercel Blob)
     if (process.env.BLOB_READ_WRITE_TOKEN) {
-      const blob = await put(`ams/${relativeKey}`, file, { access: "public" });
+      const blob = await put(`ams/${relativeKey}`, file, {access: "private",});
       return NextResponse.json({
         url: blob.url,
         fileName: file.name,
