@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import {
+  bulkDeleteUsersAction,
   resetUserTempPasswordAction,
   reviewTeacherRegistrationAction,
   softDeleteUserAction,
@@ -41,6 +42,11 @@ import {
 import { StatusBadge } from "@/components/shared/status-badge";
 import { EmptyState } from "@/components/shared/empty-state";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
+import {
+  BulkActionBar,
+  BulkDeleteDialog,
+} from "@/components/shared/bulk-action-bar";
+import { Checkbox } from "@/components/ui/checkbox";
 
 export interface TeacherRegistrationRow {
   id: string;
@@ -95,6 +101,37 @@ export function TeachersManager({
     email: string;
     tempPassword: string;
   } | null>(null);
+
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  const allSelected =
+    teachers.length > 0 && teachers.every((t) => selectedIds.has(t.userId));
+
+  function toggleTeacher(userId: string, on: boolean) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(userId);
+      else next.delete(userId);
+      return next;
+    });
+  }
+
+  function executeBulkDelete() {
+    startTransition(async () => {
+      const res = await bulkDeleteUsersAction([...selectedIds]);
+      setBulkDeleteOpen(false);
+      if (!res.success) {
+        toast.error(res.error ?? "Gagal menghapus akun guru");
+        return;
+      }
+      setSelectedIds(new Set());
+      toast.success(
+        `${res.data?.deleted ?? 0} akun guru dihapus (nilai siswa tetap dipertahankan)${
+          res.data?.skipped ? `, ${res.data.skipped} gagal dihapus` : ""
+        }`
+      );
+    });
+  }
 
   const pendingList = registrations.filter((r) => r.status === "PENDING");
 
@@ -234,6 +271,17 @@ export function TeachersManager({
             <Table>
               <TableHeader>
                 <TableRow>
+                  <TableHead className="w-10">
+                    <Checkbox
+                      aria-label="Pilih semua guru"
+                      checked={allSelected}
+                      onCheckedChange={(c) =>
+                        setSelectedIds(
+                          c ? new Set(teachers.map((t) => t.userId)) : new Set()
+                        )
+                      }
+                    />
+                  </TableHead>
                   <TableHead>Nama Guru</TableHead>
                   <TableHead>NIP</TableHead>
                   <TableHead>Bidang Mapel</TableHead>
@@ -245,6 +293,15 @@ export function TeachersManager({
               <TableBody>
                 {teachers.map((t) => (
                   <TableRow key={t.id}>
+                    <TableCell>
+                      <Checkbox
+                        aria-label={`Pilih ${t.name}`}
+                        checked={selectedIds.has(t.userId)}
+                        onCheckedChange={(c) =>
+                          toggleTeacher(t.userId, Boolean(c))
+                        }
+                      />
+                    </TableCell>
                     <TableCell>
                       <div>
                         <p className="font-medium">{t.name}</p>
@@ -332,6 +389,26 @@ export function TeachersManager({
               </TableBody>
             </Table>
           </div>
+
+          <BulkActionBar
+            count={selectedIds.size}
+            total={teachers.length}
+            onSelectAll={() =>
+              setSelectedIds(new Set(teachers.map((t) => t.userId)))
+            }
+            onClear={() => setSelectedIds(new Set())}
+          >
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              disabled={isPending}
+              onClick={() => setBulkDeleteOpen(true)}
+            >
+              <Trash2 className="mr-1.5 h-4 w-4" />
+              Hapus {selectedIds.size} akun
+            </Button>
+          </BulkActionBar>
         </TabsContent>
 
         <TabsContent value="history" className="mt-4">
@@ -462,6 +539,17 @@ export function TeachersManager({
             toast.success("Password guru direset menjadi Teacher123!");
           });
         }}
+      />
+
+      <BulkDeleteDialog
+        open={bulkDeleteOpen}
+        onOpenChange={setBulkDeleteOpen}
+        count={selectedIds.size}
+        loading={isPending}
+        title={`Hapus permanen ${selectedIds.size} akun guru?`}
+        description="Akun, tugas yang diberikan, jadwal, dan penugasan wali kelas guru terpilih akan dihapus permanen. Nilai yang sudah diberikan kepada siswa tetap dipertahankan."
+        confirmLabel={`Ya, Hapus ${selectedIds.size} Akun`}
+        onConfirm={executeBulkDelete}
       />
 
       <ConfirmDialog

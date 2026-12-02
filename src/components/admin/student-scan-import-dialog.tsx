@@ -3,6 +3,8 @@
 import { useMemo, useState, useTransition } from "react";
 import * as XLSX from "xlsx";
 import {
+  AlertTriangle,
+  ArrowDownAZ,
   Camera,
   ClipboardPaste,
   Download,
@@ -12,8 +14,10 @@ import {
   ScanText,
   Sparkles,
   Trash2,
+  Upload,
 } from "lucide-react";
 import { toast } from "sonner";
+import { cn } from "@/lib/utils";
 import { bulkImportStudentsAction } from "@/services/admin-actions";
 import { prepareImageForOcr } from "@/lib/ocr-image";
 import {
@@ -168,7 +172,7 @@ export function StudentScanImportDialog({
     if (!file) return;
 
     if (!file.type.startsWith("image/")) {
-      toast.error("File harus berupa gambar (JPG, PNG, atau WebP).");
+      toast.error("File harus berupa gambar (JPG, PNG, WebP).");
       input.value = "";
       return;
     }
@@ -185,7 +189,7 @@ export function StudentScanImportDialog({
       const canvas = await prepareImageForOcr(file);
 
       // 2) OCR (bahasa Inggris cukup untuk nama + angka; tanpa unduh data bahasa lain)
-      setScanStage("Membaca teks dari foto (OCR)...");
+      setScanStage("Membaca teks dari foto...");
       const { createWorker } = await import("tesseract.js");
       const w = await createWorker("eng", undefined, {
         logger: (m) => {
@@ -213,24 +217,22 @@ export function StudentScanImportDialog({
 
       if (students.length === 0) {
         toast.warning(
-          "Teks terbaca tetapi belum ada baris siswa terdeteksi. Coba foto yang lebih lurus & terang, atau pakai tab Excel / Tempel Teks."
+          "Belum ada siswa terdeteksi. Coba foto yang lebih lurus dan terang, atau pakai Excel / Teks."
         );
       } else {
         const noNis = students.filter((s) => !s.nis).length;
         toast.success(
-          `${students.length} siswa terbaca (diurutkan A–Z).${
-            noNis > 0 ? ` ${noNis} baris belum punya NIS, lengkapi dulu.` : ""
+          `${students.length} siswa terbaca.${
+            noNis > 0 ? ` ${noNis} belum punya NIS.` : ""
           }${
             ignoredLines.length > 0
-              ? ` ${ignoredLines.length} baris judul/noise diabaikan.`
+              ? ` ${ignoredLines.length} baris judul diabaikan.`
               : ""
-          } Periksa nama & angka sebelum menyimpan.`
+          } Cek dulu sebelum menyimpan.`
         );
       }
     } catch {
-      toast.error(
-        "Gagal memproses foto. Pastikan gambar jelas, atau gunakan tab Excel / Tempel Teks."
-      );
+      toast.error("Foto gagal diproses. Coba foto lain, atau pakai Excel / Teks.");
     } finally {
       try {
         await worker?.terminate();
@@ -268,15 +270,15 @@ export function StudentScanImportDialog({
       const parsed = parseStudentSheetRows(rows);
       if (parsed.length === 0) {
         toast.error(
-          "Tidak ada data siswa terbaca. Pastikan ada kolom Nama (boleh 'NAMA SISWA'), NIS, dan NISN."
+          "Data siswa tidak terbaca. Pastikan ada kolom Nama, NIS, dan NISN."
         );
         return;
       }
       setDrafts(toDrafts(parsed, "xlsx"));
       const noNis = parsed.filter((s) => !s.nis).length;
       toast.success(
-        `${parsed.length} data siswa dibaca dari file dan diurutkan A–Z.${
-          noNis > 0 ? ` ${noNis} baris belum punya NIS, lengkapi dulu.` : ""
+        `${parsed.length} siswa terbaca.${
+          noNis > 0 ? ` ${noNis} belum punya NIS.` : ""
         }`
       );
     } catch {
@@ -292,10 +294,10 @@ export function StudentScanImportDialog({
     });
     setDrafts(toDrafts(students, "txt"));
     if (students.length === 0) {
-      toast.error("Tidak ada baris nama siswa yang terdeteksi dari teks.");
+      toast.error("Tidak ada nama siswa yang terdeteksi.");
     } else {
       toast.success(
-        `${students.length} baris siswa terbaca & diurutkan A–Z.${
+        `${students.length} siswa terbaca.${
           ignoredLines.length > 0
             ? ` ${ignoredLines.length} baris diabaikan.`
             : ""
@@ -404,7 +406,7 @@ export function StudentScanImportDialog({
       }
 
       toast.success(
-        `Selesai: ${res.data.created.length} siswa ditambahkan ke ${activeClassroom.name}${
+        `${res.data.created.length} siswa ditambahkan ke ${activeClassroom.name}${
           res.data.skipped.length > 0
             ? `, ${res.data.skipped.length} dilewati (duplikat/tidak valid)`
             : ""
@@ -417,365 +419,436 @@ export function StudentScanImportDialog({
     });
   }
 
+  const dropzoneClass =
+    "flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-border bg-muted/20 px-4 py-8 text-center transition-colors hover:border-primary/60 hover:bg-muted/40 has-[:focus-visible]:border-primary has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-ring/50 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60";
+  const fieldClass = "h-10 text-base sm:text-sm";
+  const mobileLabel = "mb-1 block text-xs text-muted-foreground sm:hidden";
+
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
+        <DialogContent className="flex max-h-[92dvh] w-[calc(100%-1rem)] max-w-[calc(100%-1rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl lg:max-w-4xl">
+          <DialogHeader className="border-b border-border px-4 py-4 pr-12 sm:px-6">
+            <DialogTitle className="flex items-center gap-2 text-lg">
               <ScanText className="h-5 w-5 text-primary" />
-              Scan Foto / Impor Otomatis Data Siswa
+              Impor data siswa
             </DialogTitle>
-            <DialogDescription>
-              Foto atau unggah daftar absen siswa (JPG/PNG), file Excel/CSV,
-              atau tempel daftar teks. Sistem akan membaca data secara otomatis,
-              mengurutkan A–Z sesuai absen, dan langsung memasukkannya ke kelas
-              (jurusan &amp; tingkat otomatis mengikuti kelas).
+            <DialogDescription className="text-sm">
+              Dari foto, Excel, atau teks. Cek hasilnya sebelum disimpan.
             </DialogDescription>
           </DialogHeader>
 
-          {/* Target Classroom & Cohort Year */}
-          <div className="grid gap-3 rounded-lg border border-border bg-muted/30 p-3 sm:grid-cols-3">
-            <div className="space-y-1 sm:col-span-2">
-              <Label>Kelas Tujuan (Otomatis Jurusan &amp; Tingkat)</Label>
-              {fixedClassroomId && activeClassroom ? (
+          <div className="flex-1 space-y-6 overflow-y-auto px-4 py-5 sm:px-6">
+            {/* Tujuan */}
+            <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_10rem]">
+              <div className="space-y-1.5">
+                <Label className="text-sm">Kelas tujuan</Label>
+                {fixedClassroomId && activeClassroom ? (
+                  <div className="flex h-10 items-center rounded-lg border border-input bg-muted/40 px-3 text-sm">
+                    {activeClassroom.name} · {activeClassroom.majorCode} ·
+                    Tingkat {activeClassroom.gradeCode}
+                  </div>
+                ) : (
+                  <Select
+                    value={targetClassroomId}
+                    onValueChange={setTargetClassroomId}
+                  >
+                    <SelectTrigger className="h-10 w-full bg-background text-sm">
+                      <SelectValue placeholder="Pilih kelas" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {classrooms.map((c) => (
+                        <SelectItem key={c.id} value={c.id}>
+                          {c.name} · {c.majorCode} · Tingkat {c.gradeCode}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-sm">Angkatan</Label>
                 <Input
-                  value={`${activeClassroom.name} — ${activeClassroom.majorCode} (Tingkat ${activeClassroom.gradeCode})`}
-                  disabled
+                  type="number"
+                  inputMode="numeric"
+                  className={fieldClass}
+                  value={cohortText}
+                  onChange={(e) => setCohortInput(e.target.value)}
                 />
-              ) : (
-                <Select
-                  value={targetClassroomId}
-                  onValueChange={setTargetClassroomId}
-                >
-                  <SelectTrigger className="bg-background">
-                    <SelectValue placeholder="Pilih kelas tujuan" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {classrooms.map((c) => (
-                      <SelectItem key={c.id} value={c.id}>
-                        {c.name} — {c.majorCode} (Tingkat {c.gradeCode})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              )}
+              </div>
             </div>
-            <div className="space-y-1">
-              <Label>Angkatan (tahun masuk kelas X)</Label>
-              <Input
-                type="number"
-                value={cohortText}
-                onChange={(e) => setCohortInput(e.target.value)}
-              />
-            </div>
-          </div>
 
-          <Tabs value={activeTab} onValueChange={setActiveTab}>
-            <TabsList className="grid w-full grid-cols-3">
-              <TabsTrigger value="photo" className="gap-1.5">
-                <Camera className="h-3.5 w-3.5" />
-                Scan Foto / Gambar
-              </TabsTrigger>
-              <TabsTrigger value="excel" className="gap-1.5">
-                <FileSpreadsheet className="h-3.5 w-3.5" />
-                Excel / CSV
-              </TabsTrigger>
-              <TabsTrigger value="text" className="gap-1.5">
-                <ClipboardPaste className="h-3.5 w-3.5" />
-                Tempel Teks
-              </TabsTrigger>
-            </TabsList>
+            {/* Sumber data */}
+            <Tabs value={activeTab} onValueChange={setActiveTab}>
+              <TabsList className="grid h-11 w-full grid-cols-3">
+                <TabsTrigger value="photo" className="gap-2 text-sm">
+                  <Camera className="h-4 w-4" />
+                  Foto
+                </TabsTrigger>
+                <TabsTrigger value="excel" className="gap-2 text-sm">
+                  <FileSpreadsheet className="h-4 w-4" />
+                  Excel
+                </TabsTrigger>
+                <TabsTrigger value="text" className="gap-2 text-sm">
+                  <ClipboardPaste className="h-4 w-4" />
+                  Teks
+                </TabsTrigger>
+              </TabsList>
 
-            <TabsContent value="photo" className="mt-3 space-y-3">
-              <div className="flex flex-col gap-3 rounded-lg border border-dashed border-border p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <p className="text-sm font-medium">
-                      Unggah Foto Daftar Siswa / Kertas Absen
-                    </p>
-                    <p className="text-xs text-muted-foreground">
-                      Mendukung JPG, PNG, WebP. Kolom yang dikenali: No, Nama,
-                      NISN (10 digit), NIS. Foto sebaiknya lurus, terang, dan
-                      satu tabel per foto.
-                    </p>
+              <TabsContent value="photo" className="mt-4 space-y-4">
+                {scanning ? (
+                  <div className="space-y-3 rounded-xl border border-border bg-muted/20 p-6">
+                    <div className="flex items-center gap-2 text-sm font-medium text-primary">
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      {scanStage || "Memproses..."}
+                      <span className="ml-auto tabular-nums">
+                        {scanProgress}%
+                      </span>
+                    </div>
+                    <div className="h-2 overflow-hidden rounded-full bg-muted">
+                      <div
+                        className="h-full rounded-full bg-primary transition-[width] duration-300"
+                        style={{ width: `${scanProgress}%` }}
+                      />
+                    </div>
                   </div>
-                  <Input
-                    type="file"
-                    accept="image/*"
-                    onChange={handlePhotoUpload}
-                    disabled={scanning || isPending}
-                    className="max-w-xs cursor-pointer"
-                  />
-                </div>
-
-                {scanning && (
-                  <div className="flex items-center gap-2 text-xs text-primary font-medium">
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    {scanStage} {scanProgress}%
-                  </div>
+                ) : (
+                  <label className={dropzoneClass}>
+                    <Camera className="h-9 w-9 text-primary" />
+                    <span className="text-base font-medium">
+                      {previewImageUrl ? "Ganti foto" : "Pilih atau ambil foto"}
+                    </span>
+                    <span className="text-sm text-muted-foreground">
+                      JPG, PNG, WebP. Foto lurus, terang, satu tabel.
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="sr-only"
+                      onChange={handlePhotoUpload}
+                      disabled={scanning || isPending}
+                    />
+                  </label>
                 )}
 
-                {previewImageUrl && (
-                  <div className="grid gap-3 sm:grid-cols-2">
+                {previewImageUrl && !scanning ? (
+                  <div className="space-y-3">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={previewImageUrl}
-                      alt="Pratinjau foto scan siswa"
-                      className="max-h-48 w-full rounded-md border border-border object-contain bg-muted/20"
+                      alt="Foto yang dipindai"
+                      className="max-h-56 w-full rounded-lg border border-border bg-muted/20 object-contain"
                     />
-                    <div className="space-y-1.5">
-                      <Label className="text-xs">
-                        Hasil Teks OCR (dapat dikoreksi lalu klik Parse Ulang)
-                      </Label>
-                      <Textarea
-                        rows={5}
-                        value={rawText}
-                        onChange={(e) => setRawText(e.target.value)}
-                        className="font-mono text-xs"
-                      />
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={handleParseRawText}
-                        disabled={!rawText.trim()}
-                      >
-                        <Sparkles className="mr-1.5 h-3.5 w-3.5" />
-                        Parse Ulang Teks
-                      </Button>
-                    </div>
+                    <details className="rounded-lg border border-border">
+                      <summary className="cursor-pointer px-3 py-2.5 text-sm font-medium">
+                        Teks hasil baca (bisa dikoreksi)
+                      </summary>
+                      <div className="space-y-2 border-t border-border p-3">
+                        <Textarea
+                          rows={6}
+                          value={rawText}
+                          onChange={(e) => setRawText(e.target.value)}
+                          className="font-mono text-sm"
+                        />
+                        <Button
+                          type="button"
+                          variant="outline"
+                          className="h-10"
+                          onClick={handleParseRawText}
+                          disabled={!rawText.trim()}
+                        >
+                          <Sparkles className="mr-2 h-4 w-4" />
+                          Baca ulang
+                        </Button>
+                      </div>
+                    </details>
                   </div>
-                )}
-              </div>
-            </TabsContent>
+                ) : null}
+              </TabsContent>
 
-            <TabsContent value="excel" className="mt-3 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-4">
-                <div className="space-y-1">
-                  <p className="text-sm font-medium">
-                    Unggah File Excel / CSV Siswa
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    Header dikenali otomatis (contoh: NAMA SISWA, NISN, NIS).
-                    Siswa login menggunakan NIS; `email` bersifat opsional.
-                    NISN yang kehilangan angka 0 di depan otomatis dilengkapi
-                    menjadi 10 digit.
-                  </p>
-                </div>
+              <TabsContent value="excel" className="mt-4 space-y-4">
+                <label className={dropzoneClass}>
+                  <Upload className="h-9 w-9 text-primary" />
+                  <span className="text-base font-medium">
+                    Pilih file Excel atau CSV
+                  </span>
+                  <span className="text-sm text-muted-foreground">
+                    Kolom: Nama, NIS, NISN. Header dikenali otomatis.
+                  </span>
+                  <input
+                    type="file"
+                    accept=".xlsx,.xls,.csv"
+                    className="sr-only"
+                    onChange={handleExcelUpload}
+                    disabled={isPending}
+                  />
+                </label>
                 <Button
-                  variant="outline"
-                  size="sm"
                   type="button"
+                  variant="outline"
+                  className="h-10 w-full sm:w-auto"
                   onClick={downloadExcelTemplate}
                 >
-                  <Download className="mr-1.5 h-4 w-4" />
-                  Unduh Template
+                  <Download className="mr-2 h-4 w-4" />
+                  Unduh template
                 </Button>
-              </div>
-              <Input
-                type="file"
-                accept=".xlsx,.xls,.csv"
-                onChange={handleExcelUpload}
-                disabled={isPending}
-              />
-            </TabsContent>
+              </TabsContent>
 
-            <TabsContent value="text" className="mt-3 space-y-3">
-              <div className="space-y-2">
-                <Label>
-                  Tempel Daftar Siswa (satu siswa per baris). Bisa langsung
-                  salin dari Excel (kolom No, Nama, NISN, NIS), WhatsApp, atau
-                  Word.
-                </Label>
+              <TabsContent value="text" className="mt-4 space-y-3">
                 <Textarea
-                  rows={5}
-                  placeholder={`Contoh:\n1. Ahmad Fauzi - 12677\n2. Budi Santoso 0081234562 12678\n12679 - Citra Lestari`}
+                  rows={7}
+                  className="text-base sm:text-sm"
+                  placeholder={`1. Ahmad Fauzi - 12677\n2. Budi Santoso 0081234562 12678\n12679 - Citra Lestari`}
                   value={rawText}
                   onChange={(e) => setRawText(e.target.value)}
                 />
                 <Button
                   type="button"
-                  size="sm"
+                  className="h-10 w-full sm:w-auto"
                   onClick={handleParseRawText}
                   disabled={!rawText.trim()}
                 >
-                  <Sparkles className="mr-1.5 h-3.5 w-3.5" />
-                  Baca &amp; Urutkan A–Z
+                  <Sparkles className="mr-2 h-4 w-4" />
+                  Baca dan urutkan A–Z
                 </Button>
-              </div>
-            </TabsContent>
-          </Tabs>
+              </TabsContent>
+            </Tabs>
 
-          {/* Editable Review Table */}
-          <div className="space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-sm font-semibold">
-                Pratinjau Data Siswa Terbaca ({validSelected.length} siap
-                disimpan · Urut Absen A–Z)
-                {blockedCount > 0 && (
-                  <span className="ml-1 font-normal text-destructive">
-                    · {blockedCount} perlu diperbaiki
-                  </span>
-                )}
-              </p>
-              <div className="flex gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={sortDraftsAZ}
-                  disabled={drafts.length < 2}
-                >
-                  Urutkan A–Z
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={addBlankDraft}
-                >
-                  <Plus className="mr-1 h-3.5 w-3.5" />
-                  Tambah Baris
-                </Button>
+            {/* Hasil */}
+            <section className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <h3 className="text-base font-semibold">
+                    Hasil{drafts.length > 0 ? ` (${drafts.length})` : ""}
+                  </h3>
+                  {drafts.length > 0 ? (
+                    <span className="text-sm text-muted-foreground">
+                      {validSelected.length} siap
+                      {blockedCount > 0 ? (
+                        <span className="text-destructive">
+                          {" "}
+                          · {blockedCount} perlu diperbaiki
+                        </span>
+                      ) : null}
+                    </span>
+                  ) : null}
+                </div>
+                <div className="flex gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="h-9"
+                    onClick={sortDraftsAZ}
+                    disabled={drafts.length < 2}
+                  >
+                    <ArrowDownAZ className="mr-1.5 h-4 w-4" />
+                    A–Z
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="h-9"
+                    onClick={addBlankDraft}
+                  >
+                    <Plus className="mr-1.5 h-4 w-4" />
+                    Baris
+                  </Button>
+                </div>
               </div>
-            </div>
 
-            {drafts.length === 0 ? (
-              <p className="rounded-lg border border-border p-4 text-center text-xs text-muted-foreground">
-                Belum ada data terbaca. Unggah foto, file Excel, atau tempel teks
-                di atas untuk mulai memindai.
-              </p>
-            ) : (
-              <div className="max-h-64 overflow-auto rounded-lg border border-border">
-                <table className="w-full text-xs">
-                  <thead className="sticky top-0 bg-muted/80 backdrop-blur">
-                    <tr className="border-b border-border text-left">
-                      <th className="p-2 w-8"></th>
-                      <th className="p-2 w-12">Absen</th>
-                      <th className="p-2">Nama Lengkap</th>
-                      <th className="p-2 w-32">NIS</th>
-                      <th className="p-2 w-32">NISN</th>
-                      <th className="p-2">Email</th>
-                      <th className="p-2 w-32">Status</th>
-                      <th className="p-2 w-8"></th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border">
+              {drafts.length === 0 ? (
+                <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-border px-4 py-10 text-center">
+                  <ScanText className="h-8 w-8 text-muted-foreground" />
+                  <p className="text-sm text-muted-foreground">
+                    Belum ada data. Pilih foto, file, atau tempel teks di atas.
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <div className="flex items-center gap-2 px-1">
+                    <Checkbox
+                      aria-label="Pilih semua"
+                      checked={drafts.every((d) => d.selected)}
+                      onCheckedChange={(c) =>
+                        setDrafts((prev) =>
+                          prev.map((d) => ({ ...d, selected: Boolean(c) }))
+                        )
+                      }
+                    />
+                    <span className="text-sm text-muted-foreground">
+                      Pilih semua
+                    </span>
+                  </div>
+
+                  <div className="hidden grid-cols-12 gap-2 px-3 text-xs text-muted-foreground sm:grid">
+                    <span className="col-span-1">Absen</span>
+                    <span className="col-span-5">Nama lengkap</span>
+                    <span className="col-span-3">NIS</span>
+                    <span className="col-span-2">NISN</span>
+                    <span className="col-span-1" />
+                  </div>
+
+                  <ul className="space-y-2">
                     {drafts.map((row, idx) => {
                       const issue = issuesByUid.get(row.uid);
-                      const blocking = issue?.blocking ?? [];
+                      const blocking =
+                        row.selected ? (issue?.blocking ?? []) : [];
                       const warnings = issue?.warnings ?? [];
+                      const customEmail =
+                        row.email.trim() !== "" &&
+                        !row.email.endsWith(`@${INTERNAL_EMAIL_DOMAIN}`);
                       return (
-                        <tr
+                        <li
                           key={row.uid}
-                          className={
-                            row.selected && blocking.length > 0
-                              ? "bg-destructive/5"
-                              : undefined
-                          }
+                          className={cn(
+                            "grid grid-cols-2 gap-x-2 gap-y-2 rounded-xl border p-3 sm:grid-cols-12 sm:items-start",
+                            blocking.length > 0
+                              ? "border-destructive/40 bg-destructive/5"
+                              : "border-border",
+                            !row.selected && "opacity-60"
+                          )}
                         >
-                          <td className="p-2">
-                            <Checkbox
-                              checked={row.selected}
-                              onCheckedChange={(c) =>
-                                updateDraft(row.uid, { selected: Boolean(c) })
-                              }
-                            />
-                          </td>
-                          <td className="p-2 font-mono text-muted-foreground">
-                            {String(idx + 1).padStart(2, "0")}
-                          </td>
-                          <td className="p-1.5">
-                            <Input
-                              className="h-8 text-xs"
-                              value={row.name}
-                              onChange={(e) =>
-                                updateDraft(row.uid, { name: e.target.value })
-                              }
-                            />
-                          </td>
-                          <td className="p-1.5">
-                            <Input
-                              className="h-8 text-xs font-mono"
-                              value={row.nis}
-                              onChange={(e) =>
-                                handleNisChange(row, e.target.value)
-                              }
-                            />
-                          </td>
-                          <td className="p-1.5">
-                            <Input
-                              className="h-8 text-xs font-mono"
-                              placeholder="Opsional"
-                              value={row.nisn}
-                              onChange={(e) =>
-                                updateDraft(row.uid, { nisn: e.target.value })
-                              }
-                            />
-                          </td>
-                          <td className="p-1.5">
-                            <Input
-                              className="h-8 text-xs"
-                              type="email"
-                              value={row.email}
-                              onChange={(e) =>
-                                updateDraft(row.uid, { email: e.target.value })
-                              }
-                            />
-                          </td>
-                          <td className="p-1.5 align-middle">
-                            {row.selected && blocking.length > 0 ? (
-                              <span className="text-destructive">
-                                {blocking.join(", ")}
+                          <div className="col-span-2 flex items-center justify-between sm:col-span-1 sm:justify-start sm:pt-2.5">
+                            <div className="flex items-center gap-2">
+                              <Checkbox
+                                aria-label={`Pilih baris ${idx + 1}`}
+                                checked={row.selected}
+                                onCheckedChange={(c) =>
+                                  updateDraft(row.uid, { selected: Boolean(c) })
+                                }
+                              />
+                              <span className="font-mono text-sm text-muted-foreground">
+                                {String(idx + 1).padStart(2, "0")}
                               </span>
-                            ) : warnings.length > 0 ? (
-                              <span className="text-amber-600">
-                                {warnings.join(", ")}
-                              </span>
-                            ) : (
-                              <span className="text-muted-foreground">OK</span>
-                            )}
-                          </td>
-                          <td className="p-1.5">
+                            </div>
                             <Button
                               type="button"
                               variant="ghost"
                               size="icon"
-                              className="h-7 w-7 text-destructive"
+                              className="h-9 w-9 text-destructive sm:hidden"
+                              aria-label="Hapus baris"
                               onClick={() =>
                                 setDrafts((prev) =>
                                   prev.filter((d) => d.uid !== row.uid)
                                 )
                               }
                             >
-                              <Trash2 className="h-3.5 w-3.5" />
+                              <Trash2 className="h-4 w-4" />
                             </Button>
-                          </td>
-                        </tr>
+                          </div>
+
+                          <div className="col-span-2 sm:col-span-5">
+                            <span className={mobileLabel}>Nama lengkap</span>
+                            <Input
+                              className={fieldClass}
+                              placeholder="Nama lengkap"
+                              aria-label="Nama lengkap"
+                              value={row.name}
+                              onChange={(e) =>
+                                updateDraft(row.uid, { name: e.target.value })
+                              }
+                            />
+                          </div>
+
+                          <div className="col-span-1 sm:col-span-3">
+                            <span className={mobileLabel}>NIS</span>
+                            <Input
+                              className={cn(fieldClass, "font-mono")}
+                              placeholder="NIS"
+                              aria-label="NIS"
+                              inputMode="numeric"
+                              value={row.nis}
+                              onChange={(e) =>
+                                handleNisChange(row, e.target.value)
+                              }
+                            />
+                          </div>
+
+                          <div className="col-span-1 sm:col-span-2">
+                            <span className={mobileLabel}>NISN</span>
+                            <Input
+                              className={cn(fieldClass, "font-mono")}
+                              placeholder="Opsional"
+                              aria-label="NISN"
+                              inputMode="numeric"
+                              value={row.nisn}
+                              onChange={(e) =>
+                                updateDraft(row.uid, { nisn: e.target.value })
+                              }
+                            />
+                          </div>
+
+                          <div className="hidden sm:col-span-1 sm:flex sm:justify-end">
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              className="h-10 w-10 text-destructive"
+                              aria-label="Hapus baris"
+                              onClick={() =>
+                                setDrafts((prev) =>
+                                  prev.filter((d) => d.uid !== row.uid)
+                                )
+                              }
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </Button>
+                          </div>
+
+                          {customEmail ? (
+                            <div className="col-span-2 sm:col-span-11 sm:col-start-2">
+                              <span className={mobileLabel}>Email</span>
+                              <Input
+                                className={fieldClass}
+                                type="email"
+                                placeholder="Email"
+                                aria-label="Email"
+                                value={row.email}
+                                onChange={(e) =>
+                                  updateDraft(row.uid, { email: e.target.value })
+                                }
+                              />
+                            </div>
+                          ) : null}
+
+                          {blocking.length > 0 || warnings.length > 0 ? (
+                            <p
+                              className={cn(
+                                "col-span-2 flex items-center gap-1.5 text-sm sm:col-span-11 sm:col-start-2",
+                                blocking.length > 0
+                                  ? "text-destructive"
+                                  : "text-amber-600"
+                              )}
+                            >
+                              <AlertTriangle className="h-4 w-4 shrink-0" />
+                              {[...blocking, ...warnings].join(", ")}
+                            </p>
+                          ) : null}
+                        </li>
                       );
                     })}
-                  </tbody>
-                </table>
-              </div>
-            )}
+                  </ul>
+                </>
+              )}
+            </section>
           </div>
 
-          <DialogFooter>
+          <DialogFooter className="mx-0 mb-0 flex-col-reverse gap-2 rounded-none border-t border-border bg-popover px-4 py-3 sm:flex-row sm:justify-end sm:px-6">
             <Button
               type="button"
               variant="outline"
+              className="h-10"
               onClick={() => onOpenChange(false)}
             >
               Tutup
             </Button>
             <Button
               type="button"
+              className="h-10"
               disabled={isPending || validSelected.length === 0 || !activeClassroom}
               onClick={() => setConfirmSaveOpen(true)}
             >
-              Simpan {validSelected.length} Siswa ke{" "}
-              {activeClassroom?.name ?? "Kelas"}
+              Simpan {validSelected.length} siswa
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -784,9 +857,9 @@ export function StudentScanImportDialog({
       <ConfirmDialog
         open={confirmSaveOpen}
         onOpenChange={setConfirmSaveOpen}
-        title="Apakah kamu yakin ingin menyimpan data siswa ini?"
-        description={`Sebanyak ${validSelected.length} siswa baru akan dibuatkan akun dan dimasukkan ke kelas ${activeClassroom?.name ?? ""} (${activeClassroom?.majorCode ?? ""}), angkatan ${cohortText}.`}
-        confirmLabel="Ya, Simpan Semua Siswa"
+        title={`Simpan ${validSelected.length} siswa?`}
+        description={`Akun dibuat dan siswa masuk ke ${activeClassroom?.name ?? "kelas"} (${activeClassroom?.majorCode ?? ""}), angkatan ${cohortText}.`}
+        confirmLabel="Ya, simpan"
         destructive={false}
         loading={isPending}
         onConfirm={handleConfirmImport}

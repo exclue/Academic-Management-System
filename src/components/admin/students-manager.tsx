@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import {
+  bulkDeleteUsersAction,
   createStudentAccountAction,
   resetUserTempPasswordAction,
   softDeleteUserAction,
@@ -22,6 +23,11 @@ import {
 import { DataTable } from "@/components/shared/data-table";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
+import {
+  BulkActionBar,
+  BulkDeleteDialog,
+} from "@/components/shared/bulk-action-bar";
+import { Checkbox } from "@/components/ui/checkbox";
 import { StudentScanImportDialog } from "@/components/admin/student-scan-import-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -148,6 +154,46 @@ export function StudentsManager({
       );
   }, [students, majorFilter, gradeFilter, classroomFilter]);
 
+  // pilihan massal disimpan per userId; hanya baris yang tampil (sesuai filter) yang dihitung
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  const visibleIds = useMemo(
+    () => new Set(visibleStudents.map((s) => s.userId)),
+    [visibleStudents]
+  );
+  const selectedVisible = useMemo(
+    () => [...selectedIds].filter((id) => visibleIds.has(id)),
+    [selectedIds, visibleIds]
+  );
+  const allVisibleSelected =
+    visibleStudents.length > 0 && selectedVisible.length === visibleStudents.length;
+
+  function toggleOne(userId: string, on: boolean) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(userId);
+      else next.delete(userId);
+      return next;
+    });
+  }
+
+  function executeBulkDelete() {
+    startTransition(async () => {
+      const res = await bulkDeleteUsersAction(selectedVisible);
+      setBulkDeleteOpen(false);
+      if (!res.success) {
+        toast.error(res.error ?? "Gagal menghapus akun siswa");
+        return;
+      }
+      setSelectedIds(new Set());
+      toast.success(
+        `${res.data?.deleted ?? 0} akun siswa dihapus${
+          res.data?.skipped ? `, ${res.data.skipped} gagal dihapus` : ""
+        }`
+      );
+    });
+  }
+
   function executeCreateSubmit() {
     startTransition(async () => {
       const res = await createStudentAccountAction({
@@ -201,6 +247,27 @@ export function StudentsManager({
   }
 
   const columns: ColumnDef<AdminStudentRow>[] = [
+    {
+      id: "select",
+      header: () => (
+        <Checkbox
+          aria-label="Pilih semua siswa"
+          checked={allVisibleSelected}
+          onCheckedChange={(c) =>
+            setSelectedIds(
+              c ? new Set(visibleStudents.map((s) => s.userId)) : new Set()
+            )
+          }
+        />
+      ),
+      cell: ({ row }) => (
+        <Checkbox
+          aria-label={`Pilih ${row.original.name}`}
+          checked={selectedIds.has(row.original.userId)}
+          onCheckedChange={(c) => toggleOne(row.original.userId, Boolean(c))}
+        />
+      ),
+    },
     {
       id: "absen",
       header: "Absen",
@@ -421,6 +488,37 @@ export function StudentsManager({
         columns={columns}
         data={visibleStudents}
         searchPlaceholder="Cari nama, email, NIS, atau kelas..."
+      />
+
+      <BulkActionBar
+        count={selectedVisible.length}
+        total={visibleStudents.length}
+        onSelectAll={() =>
+          setSelectedIds(new Set(visibleStudents.map((s) => s.userId)))
+        }
+        onClear={() => setSelectedIds(new Set())}
+      >
+        <Button
+          type="button"
+          variant="destructive"
+          size="sm"
+          disabled={isPending}
+          onClick={() => setBulkDeleteOpen(true)}
+        >
+          <Trash2 className="mr-1.5 h-4 w-4" />
+          Hapus {selectedVisible.length} akun
+        </Button>
+      </BulkActionBar>
+
+      <BulkDeleteDialog
+        open={bulkDeleteOpen}
+        onOpenChange={setBulkDeleteOpen}
+        count={selectedVisible.length}
+        loading={isPending}
+        title={`Hapus permanen ${selectedVisible.length} akun siswa?`}
+        description="Akun, nilai, pengumpulan tugas, dan riwayat kelas siswa terpilih akan dihapus dan tidak bisa dikembalikan."
+        confirmLabel={`Ya, Hapus ${selectedVisible.length} Akun`}
+        onConfirm={executeBulkDelete}
       />
 
       {/* Create Single Student Dialog (Classroom-First Integrated) */}

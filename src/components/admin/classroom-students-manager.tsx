@@ -6,14 +6,22 @@ import {
   Eye,
   Plus,
   ScanText,
+  Trash2,
   UserMinus,
   UserPlus,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
   assignStudentClassroomAction,
+  bulkDeleteUsersAction,
+  bulkRemoveStudentsFromClassroomAction,
   createStudentAccountAction,
 } from "@/services/admin-actions";
+import {
+  BulkActionBar,
+  BulkDeleteDialog,
+} from "@/components/shared/bulk-action-bar";
+import { Checkbox } from "@/components/ui/checkbox";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { StatusBadge } from "@/components/shared/status-badge";
 import {
@@ -105,6 +113,55 @@ export function ClassroomStudentsManager({
     nisn: "",
     cohortYear: new Date().getFullYear(),
   });
+
+  // pilihan massal: id = student.id (untuk keluarkan), userId dipetakan saat hapus akun
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [bulkMode, setBulkMode] = useState<"remove" | "delete" | null>(null);
+  const allSelected =
+    students.length > 0 && students.every((s) => selectedIds.has(s.id));
+  const selectedStudents = students.filter((s) => selectedIds.has(s.id));
+
+  function toggleStudent(id: string, on: boolean) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }
+
+  function executeBulk() {
+    if (!bulkMode) return;
+    const mode = bulkMode;
+    startTransition(async () => {
+      if (mode === "remove") {
+        const res = await bulkRemoveStudentsFromClassroomAction(
+          selectedStudents.map((s) => s.id)
+        );
+        setBulkMode(null);
+        if (!res.success) {
+          toast.error(res.error ?? "Gagal mengeluarkan siswa");
+          return;
+        }
+        toast.success(`${res.data?.removed ?? 0} siswa dikeluarkan dari kelas`);
+      } else {
+        const res = await bulkDeleteUsersAction(
+          selectedStudents.map((s) => s.userId)
+        );
+        setBulkMode(null);
+        if (!res.success) {
+          toast.error(res.error ?? "Gagal menghapus akun siswa");
+          return;
+        }
+        toast.success(
+          `${res.data?.deleted ?? 0} akun siswa dihapus${
+            res.data?.skipped ? `, ${res.data.skipped} gagal dihapus` : ""
+          }`
+        );
+      }
+      setSelectedIds(new Set());
+    });
+  }
 
   function executeCreateStudent() {
     startTransition(async () => {
@@ -252,6 +309,17 @@ export function ClassroomStudentsManager({
         <Table>
           <TableHeader>
             <TableRow>
+              <TableHead className="w-10">
+                <Checkbox
+                  aria-label="Pilih semua siswa"
+                  checked={allSelected}
+                  onCheckedChange={(c) =>
+                    setSelectedIds(
+                      c ? new Set(students.map((s) => s.id)) : new Set()
+                    )
+                  }
+                />
+              </TableHead>
               <TableHead className="w-20">No. Absen</TableHead>
               <TableHead>Nama Siswa</TableHead>
               <TableHead>NIS / NISN</TableHead>
@@ -263,7 +331,7 @@ export function ClassroomStudentsManager({
             {students.length === 0 ? (
               <TableRow>
                 <TableCell
-                  colSpan={5}
+                  colSpan={6}
                   className="py-8 text-center text-sm text-muted-foreground"
                 >
                   Belum ada siswa di kelas {classroom.name}. Gunakan tombol
@@ -273,6 +341,13 @@ export function ClassroomStudentsManager({
             ) : (
               students.map((s, idx) => (
                 <TableRow key={s.id}>
+                  <TableCell>
+                    <Checkbox
+                      aria-label={`Pilih ${s.name}`}
+                      checked={selectedIds.has(s.id)}
+                      onCheckedChange={(c) => toggleStudent(s.id, Boolean(c))}
+                    />
+                  </TableCell>
                   <TableCell className="font-mono text-xs font-semibold">
                     {String(idx + 1).padStart(2, "0")}
                   </TableCell>
@@ -320,6 +395,58 @@ export function ClassroomStudentsManager({
           </TableBody>
         </Table>
       </div>
+
+      <BulkActionBar
+        count={selectedIds.size}
+        total={students.length}
+        onSelectAll={() => setSelectedIds(new Set(students.map((s) => s.id)))}
+        onClear={() => setSelectedIds(new Set())}
+      >
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={isPending}
+          onClick={() => setBulkMode("remove")}
+        >
+          <UserMinus className="mr-1.5 h-4 w-4" />
+          Keluarkan dari kelas
+        </Button>
+        <Button
+          type="button"
+          variant="destructive"
+          size="sm"
+          disabled={isPending}
+          onClick={() => setBulkMode("delete")}
+        >
+          <Trash2 className="mr-1.5 h-4 w-4" />
+          Hapus akun
+        </Button>
+      </BulkActionBar>
+
+      <BulkDeleteDialog
+        open={bulkMode !== null}
+        onOpenChange={(o) => !o && setBulkMode(null)}
+        count={selectedIds.size}
+        loading={isPending}
+        typeToConfirmFrom={bulkMode === "remove" ? Number.POSITIVE_INFINITY : 5}
+        title={
+          bulkMode === "remove"
+            ? `Keluarkan ${selectedIds.size} siswa dari ${classroom.name}?`
+            : `Hapus permanen ${selectedIds.size} akun siswa?`
+        }
+        description={
+          bulkMode === "remove"
+            ? "Akun siswa tetap ada dan bisa dimasukkan ke kelas lain kapan saja."
+            : "Akun, nilai, pengumpulan tugas, dan riwayat kelas siswa terpilih akan dihapus dan tidak bisa dikembalikan."
+        }
+        confirmLabel={
+          bulkMode === "remove"
+            ? "Ya, Keluarkan dari Kelas"
+            : `Ya, Hapus ${selectedIds.size} Akun`
+        }
+        onConfirm={executeBulk}
+      />
 
       {/* Add Student Directly Into This Classroom */}
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>

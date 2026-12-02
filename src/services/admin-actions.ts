@@ -665,6 +665,105 @@ export async function toggleUserAccountStatusAction(
   return { success: true };
 }
 
+type DeletableUser = {
+  id: string;
+  name: string;
+  role: string;
+  teacherProfile: { id: string } | null;
+};
+
+/** Hapus permanen satu akun beserta data terkait (nilai siswa dari guru dipertahankan). */
+async function hardDeleteUser(target: DeletableUser): Promise<void> {
+  const userId = target.id;
+  await prisma.$transaction(
+    async (tx) => {
+      if (target.role === "TEACHER" && target.teacherProfile) {
+        const teacherId = target.teacherProfile.id;
+  
+        // 1. Detach & preserve snapshot metadata for ALL student grades given by this teacher
+        const gradesToPreserve = await tx.grade.findMany({
+          where: {
+            OR: [
+              { gradedById: teacherId },
+              { assignment: { teacherId } },
+            ],
+          },
+          include: {
+            assignment: {
+              select: {
+                title: true,
+                assignmentType: true,
+                maxScore: true,
+                weight: true,
+              },
+            },
+          },
+        });
+  
+        for (const grade of gradesToPreserve) {
+          await tx.grade.update({
+            where: { id: grade.id },
+            data: {
+              assignmentTitle:
+                grade.assignment?.title ?? grade.assignmentTitle ?? "Tugas Guru",
+              assignmentType:
+                grade.assignment?.assignmentType ?? grade.assignmentType ?? "HOMEWORK",
+              assignmentMaxScore:
+                grade.assignment?.maxScore ?? grade.assignmentMaxScore ?? 100,
+              assignmentWeight:
+                grade.assignment?.weight ?? grade.assignmentWeight ?? 1.0,
+              gradedByName: target.name,
+              submissionId: null,
+              assignmentId: null,
+              gradedById: null,
+            },
+          });
+        }
+  
+        // 2. Delete all other data belonging to the deleted teacher
+        await tx.classroom.updateMany({
+          where: { homeroomTeacherId: teacherId },
+          data: { homeroomTeacherId: null },
+        });
+        await tx.roomSchedule.deleteMany({ where: { teacherId } });
+        await tx.teacherAssignment.deleteMany({ where: { teacherId } });
+        await tx.assignment.deleteMany({ where: { teacherId } });
+        await tx.announcement.deleteMany({ where: { createdById: userId } });
+        await tx.roomSchedule.updateMany({
+          where: { createdById: userId },
+          data: { createdById: null },
+        });
+        await tx.roomScheduleHistory.updateMany({
+          where: { changedById: userId },
+          data: { changedById: null },
+        });
+        await tx.gradeHistory.updateMany({
+          where: { changedById: userId },
+          data: { changedById: null },
+        });
+        await tx.teacherRegistration.deleteMany({ where: { userId } });
+        await tx.teacher.delete({ where: { id: teacherId } });
+      }
+  
+      // Delete the user account (cascades sessions, accounts, notifications, reports, and student profile/submissions/grades if student)
+      await tx.gradeHistory.updateMany({
+        where: { changedById: userId },
+        data: { changedById: null },
+      });
+      await tx.roomSchedule.updateMany({
+        where: { createdById: userId },
+        data: { createdById: null },
+      });
+      await tx.roomScheduleHistory.updateMany({
+        where: { changedById: userId },
+        data: { changedById: null },
+      });
+      await tx.user.delete({ where: { id: userId } });
+    },
+    { timeout: 30_000 }
+  );
+}
+
 export async function softDeleteUserAction(userId: string): Promise<ActionResult> {
   const { user: admin } = await requireSuperAdmin();
   if (userId === admin.id) {
@@ -681,90 +780,7 @@ export async function softDeleteUserAction(userId: string): Promise<ActionResult
     return { success: false, error: "Akun tidak dapat dihapus." };
   }
 
-  await prisma.$transaction(async (tx) => {
-    if (target.role === "TEACHER" && target.teacherProfile) {
-      const teacherId = target.teacherProfile.id;
-
-      // 1. Detach & preserve snapshot metadata for ALL student grades given by this teacher
-      const gradesToPreserve = await tx.grade.findMany({
-        where: {
-          OR: [
-            { gradedById: teacherId },
-            { assignment: { teacherId } },
-          ],
-        },
-        include: {
-          assignment: {
-            select: {
-              title: true,
-              assignmentType: true,
-              maxScore: true,
-              weight: true,
-            },
-          },
-        },
-      });
-
-      for (const grade of gradesToPreserve) {
-        await tx.grade.update({
-          where: { id: grade.id },
-          data: {
-            assignmentTitle:
-              grade.assignment?.title ?? grade.assignmentTitle ?? "Tugas Guru",
-            assignmentType:
-              grade.assignment?.assignmentType ?? grade.assignmentType ?? "HOMEWORK",
-            assignmentMaxScore:
-              grade.assignment?.maxScore ?? grade.assignmentMaxScore ?? 100,
-            assignmentWeight:
-              grade.assignment?.weight ?? grade.assignmentWeight ?? 1.0,
-            gradedByName: target.name,
-            submissionId: null,
-            assignmentId: null,
-            gradedById: null,
-          },
-        });
-      }
-
-      // 2. Delete all other data belonging to the deleted teacher
-      await tx.classroom.updateMany({
-        where: { homeroomTeacherId: teacherId },
-        data: { homeroomTeacherId: null },
-      });
-      await tx.roomSchedule.deleteMany({ where: { teacherId } });
-      await tx.teacherAssignment.deleteMany({ where: { teacherId } });
-      await tx.assignment.deleteMany({ where: { teacherId } });
-      await tx.announcement.deleteMany({ where: { createdById: userId } });
-      await tx.roomSchedule.updateMany({
-        where: { createdById: userId },
-        data: { createdById: null },
-      });
-      await tx.roomScheduleHistory.updateMany({
-        where: { changedById: userId },
-        data: { changedById: null },
-      });
-      await tx.gradeHistory.updateMany({
-        where: { changedById: userId },
-        data: { changedById: null },
-      });
-      await tx.teacherRegistration.deleteMany({ where: { userId } });
-      await tx.teacher.delete({ where: { id: teacherId } });
-    }
-
-    // Delete the user account (cascades sessions, accounts, notifications, reports, and student profile/submissions/grades if student)
-    await tx.gradeHistory.updateMany({
-      where: { changedById: userId },
-      data: { changedById: null },
-    });
-    await tx.roomSchedule.updateMany({
-      where: { createdById: userId },
-      data: { createdById: null },
-    });
-    await tx.roomScheduleHistory.updateMany({
-      where: { changedById: userId },
-      data: { changedById: null },
-    });
-    await tx.user.delete({ where: { id: userId } });
-  });
+  await hardDeleteUser(target);
 
   await logActivity({
     actorId: admin.id,
@@ -780,6 +796,136 @@ export async function softDeleteUserAction(userId: string): Promise<ActionResult
   revalidatePath("/student/grades");
   revalidatePath("/student/dashboard");
   return { success: true };
+}
+
+
+const BULK_LIMIT = 500;
+
+/** Hapus permanen banyak akun (siswa/guru) sekaligus. */
+export async function bulkDeleteUsersAction(
+  userIds: string[]
+): Promise<ActionResult<{ deleted: number; skipped: number }>> {
+  const { user: admin } = await requireSuperAdmin();
+  const ids = Array.from(new Set(userIds)).filter((id) => id && id !== admin.id);
+  if (ids.length === 0) {
+    return { success: false, error: "Tidak ada akun yang dipilih." };
+  }
+  if (ids.length > BULK_LIMIT) {
+    return {
+      success: false,
+      error: `Maksimal ${BULK_LIMIT} akun per proses.`,
+    };
+  }
+
+  const targets = await prisma.user.findMany({
+    where: { id: { in: ids }, role: { not: "SUPER_ADMIN" } },
+    select: {
+      id: true,
+      name: true,
+      role: true,
+      teacherProfile: { select: { id: true } },
+    },
+  });
+
+  let deleted = 0;
+  for (const t of targets) {
+    try {
+      await hardDeleteUser(t);
+      deleted++;
+    } catch {
+      // lanjut ke akun berikutnya; yang gagal dihitung sebagai dilewati
+    }
+  }
+
+  await logActivity({
+    actorId: admin.id,
+    action: "ACCOUNT_BULK_DELETED",
+    entityType: "User",
+    summary: `Menghapus permanen ${deleted} akun sekaligus.`,
+  });
+
+  revalidatePath("/admin/students");
+  revalidatePath("/admin/teachers");
+  revalidatePath("/admin/academics");
+  revalidatePath("/admin/academics/classrooms/[id]", "page");
+  revalidatePath("/admin/dashboard");
+  revalidatePath("/admin/scheduling");
+  revalidatePath("/student/grades");
+  revalidatePath("/student/dashboard");
+  return {
+    success: deleted > 0,
+    error: deleted === 0 ? "Tidak ada akun yang berhasil dihapus." : undefined,
+    data: { deleted, skipped: ids.length - deleted },
+  };
+}
+
+/** Keluarkan banyak siswa dari kelas sekaligus (akun tetap ada). */
+export async function bulkRemoveStudentsFromClassroomAction(
+  studentIds: string[]
+): Promise<ActionResult<{ removed: number }>> {
+  const { user: admin } = await requireSuperAdmin();
+  const ids = Array.from(new Set(studentIds));
+  if (ids.length === 0) {
+    return { success: false, error: "Tidak ada siswa yang dipilih." };
+  }
+  if (ids.length > BULK_LIMIT) {
+    return { success: false, error: `Maksimal ${BULK_LIMIT} siswa per proses.` };
+  }
+
+  const [students, currentYear] = await Promise.all([
+    prisma.student.findMany({
+      where: { id: { in: ids }, classroomId: { not: null } },
+      select: { id: true, majorId: true, gradeLevelId: true, classroomId: true },
+    }),
+    prisma.academicYear.findFirst({ where: { isCurrent: true } }),
+  ]);
+  if (students.length === 0) {
+    return { success: false, error: "Siswa yang dipilih sudah tidak punya kelas." };
+  }
+
+  const classroomIds = Array.from(
+    new Set(students.map((s) => s.classroomId!).filter(Boolean))
+  );
+  const foundIds = students.map((s) => s.id);
+
+  await prisma.$transaction(async (tx) => {
+    await tx.student.updateMany({
+      where: { id: { in: foundIds } },
+      data: { classroomId: null },
+    });
+    if (currentYear) {
+      await tx.studentClassHistory.updateMany({
+        where: { studentId: { in: foundIds }, isLatest: true },
+        data: { isLatest: false },
+      });
+      await tx.studentClassHistory.createMany({
+        data: students.map((s) => ({
+          studentId: s.id,
+          classroomId: null,
+          academicYearId: currentYear.id,
+          gradeLevelId: s.gradeLevelId,
+          majorId: s.majorId,
+          status: "TRANSFERRED_CLASS" as const,
+          isLatest: true,
+          notes: "Dikeluarkan dari kelas",
+        })),
+      });
+    }
+  });
+
+  await logActivity({
+    actorId: admin.id,
+    action: "STUDENT_BULK_REMOVED_FROM_CLASSROOM",
+    entityType: "Student",
+    summary: `Mengeluarkan ${students.length} siswa dari kelas sekaligus.`,
+  });
+
+  revalidatePath("/admin/students");
+  revalidatePath("/admin/academics");
+  for (const id of classroomIds) {
+    revalidatePath(`/admin/academics/classrooms/${id}`);
+  }
+  return { success: true, data: { removed: students.length } };
 }
 
 // ==================== TEACHER MANAGEMENT ====================
@@ -1221,11 +1367,162 @@ export async function createSubjectAction(input: unknown): Promise<ActionResult>
       entityId: subj.id,
       summary: `Menambahkan mata pelajaran ${subj.code} - ${subj.name}.`,
     });
-    revalidatePath("/admin/academics");
+    revalidateSubjectPages();
     return { success: true };
   } catch {
     return { success: false, error: "Kode mata pelajaran sudah digunakan." };
   }
+}
+
+// ---- Mata pelajaran: data master yang tersambung ke penugasan guru, jadwal, tugas, dan nilai ----
+
+function revalidateSubjectPages() {
+  for (const path of [
+    "/admin/academics",
+    "/admin/teachers",
+    "/admin/scheduling",
+    "/admin/reports",
+    "/admin/dashboard",
+    "/teacher/classes",
+    "/teacher/assignments",
+    "/teacher/assignments/create",
+    "/teacher/schedule",
+    "/teacher/dashboard",
+    "/student/schedule",
+    "/student/dashboard",
+  ]) {
+    revalidatePath(path);
+  }
+}
+
+/**
+ * Hapus mapel. Penugasan guru ikut terhapus (cascade) dan jadwal ruangan
+ * dilepas dari mapel ini. Mapel yang sudah punya tugas atau nilai tidak
+ * bisa dihapus agar riwayat nilai siswa aman; sarankan nonaktifkan.
+ */
+async function deleteSubjectsInternal(ids: string[]) {
+  const subjects = await prisma.subject.findMany({
+    where: { id: { in: ids } },
+    select: {
+      id: true,
+      code: true,
+      name: true,
+      _count: {
+        select: { assignments: true, grades: true, teacherAssignments: true },
+      },
+    },
+  });
+
+  const deletable = subjects.filter(
+    (s) => s._count.assignments === 0 && s._count.grades === 0
+  );
+  const blocked = subjects.filter(
+    (s) => s._count.assignments > 0 || s._count.grades > 0
+  );
+
+  if (deletable.length > 0) {
+    await prisma.$transaction(async (tx) => {
+      const delIds = deletable.map((s) => s.id);
+      await tx.roomSchedule.updateMany({
+        where: { subjectId: { in: delIds } },
+        data: { subjectId: null },
+      });
+      await tx.teacherAssignment.deleteMany({
+        where: { subjectId: { in: delIds } },
+      });
+      await tx.subject.deleteMany({ where: { id: { in: delIds } } });
+    });
+  }
+  return { deletable, blocked };
+}
+
+export async function deleteSubjectAction(id: string): Promise<ActionResult> {
+  const { user: admin } = await requireSuperAdmin();
+  const { deletable, blocked } = await deleteSubjectsInternal([id]);
+  if (blocked.length > 0) {
+    const b = blocked[0]!;
+    return {
+      success: false,
+      error: `${b.name} sudah dipakai di ${b._count.assignments} tugas dan ${b._count.grades} nilai, jadi tidak bisa dihapus. Nonaktifkan saja agar tidak muncul lagi di pilihan.`,
+    };
+  }
+  if (deletable.length === 0) {
+    return { success: false, error: "Mata pelajaran tidak ditemukan." };
+  }
+  const subj = deletable[0]!;
+  await logActivity({
+    actorId: admin.id,
+    action: "SUBJECT_DELETED",
+    entityType: "Subject",
+    entityId: subj.id,
+    summary: `Menghapus mata pelajaran ${subj.code} - ${subj.name}.`,
+  });
+  revalidateSubjectPages();
+  return { success: true };
+}
+
+export async function bulkDeleteSubjectsAction(
+  ids: string[]
+): Promise<
+  ActionResult<{ deleted: number; blocked: { name: string; reason: string }[] }>
+> {
+  const { user: admin } = await requireSuperAdmin();
+  const unique = Array.from(new Set(ids));
+  if (unique.length === 0) {
+    return { success: false, error: "Tidak ada mata pelajaran yang dipilih." };
+  }
+  const { deletable, blocked } = await deleteSubjectsInternal(unique);
+
+  if (deletable.length > 0) {
+    await logActivity({
+      actorId: admin.id,
+      action: "SUBJECT_BULK_DELETED",
+      entityType: "Subject",
+      summary: `Menghapus ${deletable.length} mata pelajaran: ${deletable
+        .map((s) => s.code)
+        .join(", ")}.`,
+    });
+    revalidateSubjectPages();
+  }
+
+  return {
+    success: deletable.length > 0,
+    error:
+      deletable.length === 0
+        ? "Semua mapel yang dipilih sudah dipakai di tugas atau nilai. Nonaktifkan saja."
+        : undefined,
+    data: {
+      deleted: deletable.length,
+      blocked: blocked.map((b) => ({
+        name: b.name,
+        reason: `${b._count.assignments} tugas, ${b._count.grades} nilai`,
+      })),
+    },
+  };
+}
+
+/** Nonaktifkan / aktifkan mapel. Mapel nonaktif hilang dari semua pilihan baru. */
+export async function setSubjectActiveAction(
+  ids: string[],
+  isActive: boolean
+): Promise<ActionResult<{ updated: number }>> {
+  const { user: admin } = await requireSuperAdmin();
+  const unique = Array.from(new Set(ids));
+  if (unique.length === 0) {
+    return { success: false, error: "Tidak ada mata pelajaran yang dipilih." };
+  }
+  const res = await prisma.subject.updateMany({
+    where: { id: { in: unique } },
+    data: { isActive },
+  });
+  await logActivity({
+    actorId: admin.id,
+    action: isActive ? "SUBJECT_ACTIVATED" : "SUBJECT_DEACTIVATED",
+    entityType: "Subject",
+    summary: `${isActive ? "Mengaktifkan" : "Menonaktifkan"} ${res.count} mata pelajaran.`,
+  });
+  revalidateSubjectPages();
+  return { success: true, data: { updated: res.count } };
 }
 
 // ==================== ACADEMIC YEAR & CLASS PROMOTION ====================

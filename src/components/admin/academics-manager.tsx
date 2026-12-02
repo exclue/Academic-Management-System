@@ -2,13 +2,20 @@
 
 import { useState, useTransition } from "react";
 import Link from "next/link";
-import { ArrowRight, Plus, Trash2, Users } from "lucide-react";
+import { ArrowRight, Eye, EyeOff, Plus, Trash2, Users } from "lucide-react";
 import { toast } from "sonner";
 import {
   createClassroomAction,
+  bulkDeleteSubjectsAction,
   createSubjectAction,
   deleteClassroomAction,
+  setSubjectActiveAction,
 } from "@/services/admin-actions";
+import {
+  BulkActionBar,
+  BulkDeleteDialog,
+} from "@/components/shared/bulk-action-bar";
+import { Checkbox } from "@/components/ui/checkbox";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import {
@@ -50,6 +57,13 @@ interface AcademicsManagerProps {
     category: string | null;
     majorCode: string | null;
     defaultWeight: number;
+    isActive: boolean;
+    usage: {
+      teachers: number;
+      assignments: number;
+      grades: number;
+      schedules: number;
+    };
   }[];
   teachers: { id: string; name: string }[];
 }
@@ -102,6 +116,61 @@ export function AcademicsManager({
       }
       setClassForm((f) => ({ ...f, name: "" }));
       toast.success("Rombongan belajar ditambahkan");
+    });
+  }
+
+  const [selectedSubjects, setSelectedSubjects] = useState<Set<string>>(
+    new Set()
+  );
+  const [deleteSubjectIds, setDeleteSubjectIds] = useState<string[] | null>(
+    null
+  );
+
+  function toggleSubject(id: string, on: boolean) {
+    setSelectedSubjects((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }
+
+  function handleSetActive(ids: string[], isActive: boolean) {
+    startTransition(async () => {
+      const res = await setSubjectActiveAction(ids, isActive);
+      if (!res.success) {
+        toast.error(res.error ?? "Gagal mengubah status mapel");
+        return;
+      }
+      setSelectedSubjects(new Set());
+      toast.success(
+        isActive
+          ? `${res.data?.updated ?? ids.length} mapel diaktifkan`
+          : `${res.data?.updated ?? ids.length} mapel dinonaktifkan`
+      );
+    });
+  }
+
+  function handleDeleteSubjects() {
+    if (!deleteSubjectIds) return;
+    startTransition(async () => {
+      const res = await bulkDeleteSubjectsAction(deleteSubjectIds);
+      setDeleteSubjectIds(null);
+      const blocked = res.data?.blocked ?? [];
+      if (!res.success) {
+        toast.error(res.error ?? "Gagal menghapus mapel");
+        return;
+      }
+      setSelectedSubjects(new Set());
+      toast.success(
+        `${res.data?.deleted ?? 0} mapel dihapus${
+          blocked.length > 0
+            ? `, ${blocked.length} dilewati karena sudah punya tugas/nilai (${blocked
+                .map((b) => b.name)
+                .join(", ")}). Nonaktifkan saja.`
+            : ""
+        }`
+      );
     });
   }
 
@@ -385,27 +454,156 @@ export function AcademicsManager({
             </CardContent>
           </Card>
 
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {subjects.map((s) => (
-              <div
-                key={s.id}
-                className="rounded-xl border border-border bg-card p-4"
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm text-muted-foreground">
+              Daftar ini dipakai di penugasan guru, jadwal ruangan, dan tugas.
+              Mapel nonaktif tidak muncul di pilihan baru.
+            </p>
+            {subjects.length > 0 ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  setSelectedSubjects(
+                    selectedSubjects.size === subjects.length
+                      ? new Set()
+                      : new Set(subjects.map((x) => x.id))
+                  )
+                }
               >
-                <div className="flex items-center justify-between">
-                  <span className="font-mono text-xs font-semibold text-primary">
-                    {s.code}
-                  </span>
-                  <Badge variant="outline">
-                    {s.majorCode ?? s.category ?? "Umum"}
-                  </Badge>
-                </div>
-                <p className="mt-1.5 font-medium">{s.name}</p>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  Bobot default: {s.defaultWeight}x
-                </p>
-              </div>
-            ))}
+                {selectedSubjects.size === subjects.length
+                  ? "Batal pilih semua"
+                  : "Pilih semua"}
+              </Button>
+            ) : null}
           </div>
+
+          {subjects.length === 0 ? (
+            <p className="rounded-xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
+              Belum ada mata pelajaran. Tambahkan lewat form di atas.
+            </p>
+          ) : (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {subjects.map((s) => {
+                const checked = selectedSubjects.has(s.id);
+                const inUse = s.usage.assignments > 0 || s.usage.grades > 0;
+                return (
+                  <div
+                    key={s.id}
+                    className={`rounded-xl border bg-card p-4 transition-colors ${
+                      checked ? "border-primary bg-accent/40" : "border-border"
+                    } ${s.isActive ? "" : "opacity-60"}`}
+                  >
+                    <div className="flex items-start gap-3">
+                      <Checkbox
+                        className="mt-1"
+                        checked={checked}
+                        onCheckedChange={(c) => toggleSubject(s.id, Boolean(c))}
+                        aria-label={`Pilih ${s.name}`}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-xs font-semibold text-primary">
+                            {s.code}
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            {!s.isActive ? (
+                              <Badge variant="secondary">Nonaktif</Badge>
+                            ) : null}
+                            <Badge variant="outline">
+                              {s.majorCode ?? s.category ?? "Umum"}
+                            </Badge>
+                          </div>
+                        </div>
+                        <p className="mt-1.5 font-medium break-words">
+                          {s.name}
+                        </p>
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          Bobot {s.defaultWeight}x · {s.usage.teachers} guru ·{" "}
+                          {s.usage.schedules} jadwal · {s.usage.assignments}{" "}
+                          tugas
+                        </p>
+                      </div>
+                    </div>
+                    <div className="mt-3 flex justify-end gap-1 border-t border-border pt-2.5">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={isPending}
+                        onClick={() => handleSetActive([s.id], !s.isActive)}
+                      >
+                        {s.isActive ? (
+                          <EyeOff className="mr-1.5 h-3.5 w-3.5" />
+                        ) : (
+                          <Eye className="mr-1.5 h-3.5 w-3.5" />
+                        )}
+                        {s.isActive ? "Nonaktifkan" : "Aktifkan"}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="text-destructive hover:text-destructive"
+                        disabled={isPending || inUse}
+                        title={
+                          inUse
+                            ? "Sudah dipakai di tugas/nilai. Nonaktifkan saja."
+                            : "Hapus mapel"
+                        }
+                        onClick={() => setDeleteSubjectIds([s.id])}
+                      >
+                        <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+                        Hapus
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          <BulkActionBar
+            count={selectedSubjects.size}
+            total={subjects.length}
+            onSelectAll={() =>
+              setSelectedSubjects(new Set(subjects.map((x) => x.id)))
+            }
+            onClear={() => setSelectedSubjects(new Set())}
+          >
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={isPending}
+              onClick={() => handleSetActive([...selectedSubjects], false)}
+            >
+              <EyeOff className="mr-1.5 h-4 w-4" />
+              Nonaktifkan
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              disabled={isPending}
+              onClick={() => setDeleteSubjectIds([...selectedSubjects])}
+            >
+              <Trash2 className="mr-1.5 h-4 w-4" />
+              Hapus {selectedSubjects.size}
+            </Button>
+          </BulkActionBar>
+
+          <BulkDeleteDialog
+            open={Boolean(deleteSubjectIds)}
+            onOpenChange={(o) => !o && setDeleteSubjectIds(null)}
+            count={deleteSubjectIds?.length ?? 0}
+            loading={isPending}
+            title={`Hapus ${deleteSubjectIds?.length ?? 0} mata pelajaran?`}
+            description="Penugasan guru untuk mapel ini ikut terhapus dan jadwal ruangannya dilepas. Mapel yang sudah punya tugas atau nilai akan dilewati."
+            confirmLabel="Ya, Hapus Mapel"
+            onConfirm={handleDeleteSubjects}
+          />
         </TabsContent>
 
         {/* Majors Tab */}

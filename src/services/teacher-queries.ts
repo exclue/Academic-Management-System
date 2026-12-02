@@ -6,7 +6,7 @@ export async function getTeacherAssignmentsContext(teacherId: string) {
     prisma.teacherAssignment.findMany({
       where: { teacherId, isActive: true },
       include: {
-        subject: { select: { id: true, code: true, name: true } },
+        subject: { select: { id: true, code: true, name: true, isActive: true } },
         classroom: {
           select: {
             id: true,

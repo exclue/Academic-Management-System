@@ -27,7 +27,17 @@ export default async function AdminAcademicsPage() {
       }),
       prisma.subject.findMany({
         orderBy: { name: "asc" },
-        include: { major: { select: { code: true } } },
+        include: {
+          major: { select: { code: true } },
+          _count: {
+            select: {
+              teacherAssignments: true,
+              assignments: true,
+              grades: true,
+              roomSchedules: true,
+            },
+          },
+        },
       }),
       prisma.teacher.findMany({
         where: { user: { accountStatus: "ACTIVE", deletedAt: null } },
@@ -56,6 +66,13 @@ export default async function AdminAcademicsPage() {
         category: s.category,
         majorCode: s.major?.code ?? null,
         defaultWeight: s.defaultWeight,
+        isActive: s.isActive,
+        usage: {
+          teachers: s._count.teacherAssignments,
+          assignments: s._count.assignments,
+          grades: s._count.grades,
+          schedules: s._count.roomSchedules,
+        },
       }))}
       teachers={teachers.map((t) => ({ id: t.id, name: t.user.name }))}
     />
