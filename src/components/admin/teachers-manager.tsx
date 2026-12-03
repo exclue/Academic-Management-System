@@ -47,6 +47,7 @@ import {
   BulkDeleteDialog,
 } from "@/components/shared/bulk-action-bar";
 import { Checkbox } from "@/components/ui/checkbox";
+import { HomeroomBadge } from "@/components/shared/homeroom-badge";
 
 export interface TeacherRegistrationRow {
   id: string;
@@ -324,12 +325,11 @@ export function TeachersManager({
                         {t.homeroomClasses.length > 0 && (
                           <div className="flex flex-wrap gap-1">
                             {t.homeroomClasses.map((hc) => (
-                              <span
+                              <HomeroomBadge
                                 key={hc.id}
-                                className="inline-flex items-center rounded-md bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary"
-                              >
-                                Wali Kelas {hc.name}
-                              </span>
+                                classroomName={hc.name}
+                                size="sm"
+                              />
                             ))}
                           </div>
                         )}

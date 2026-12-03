@@ -1,8 +1,7 @@
 import Link from "next/link";
-import { ArrowRight, Award, ShieldCheck } from "lucide-react";
+import { ArrowRight, Award } from "lucide-react";
 import { requireStudent } from "@/lib/session";
 import { prisma } from "@/lib/db";
-import { Badge } from "@/components/ui/badge";
 import {
   Card,
   CardContent,
@@ -15,6 +14,7 @@ import { StatusBadge } from "@/components/shared/status-badge";
 import { ProfilePhotoUploader } from "@/components/shared/profile-photo-uploader";
 import { ProfilePasswordForm } from "@/components/shared/profile-password-form";
 import { StudentProfileForm } from "@/components/student/student-profile-form";
+import { HomeroomBadge } from "@/components/shared/homeroom-badge";
 
 export default async function StudentProfilePage() {
   const { user, student } = await requireStudent();
@@ -180,10 +180,7 @@ export default async function StudentProfilePage() {
                       <div className="flex flex-wrap items-center gap-2">
                         <p className="font-medium">{t.name}</p>
                         {t.isHomeroom && (
-                          <Badge variant="secondary" className="gap-1 text-[11px]">
-                            <ShieldCheck className="h-3 w-3 text-primary" />
-                            Wali Kelas
-                          </Badge>
+                          <HomeroomBadge size="sm" />
                         )}
                       </div>
                       <p className="text-xs text-muted-foreground">

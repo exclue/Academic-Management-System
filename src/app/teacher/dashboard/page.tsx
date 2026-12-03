@@ -12,7 +12,6 @@ import {
 import { requireTeacher } from "@/lib/session";
 import { prisma } from "@/lib/db";
 import { getTeacherDashboardData } from "@/services/teacher-queries";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -22,6 +21,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { StatusBadge } from "@/components/shared/status-badge";
+import { HomeroomBadge } from "@/components/shared/homeroom-badge";
 
 const DAY_NAMES = ["", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"];
 
@@ -49,9 +49,7 @@ export default async function TeacherDashboardPage() {
               Selamat datang, {user.name}
             </h1>
             {homeroomClasses.map((hc) => (
-              <Badge key={hc.id} variant="secondary">
-                Wali Kelas {hc.name}
-              </Badge>
+              <HomeroomBadge key={hc.id} classroomName={hc.name} size="md" />
             ))}
           </div>
           <p className="text-sm text-muted-foreground">

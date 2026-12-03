@@ -1160,7 +1160,9 @@ export async function assignHomeroomClassroomAction(input: {
       where: { id: input.teacherId },
       include: {
         user: { select: { name: true } },
-        homeroomClasses: { select: { id: true, name: true } },
+        homeroomClasses: {
+          select: { id: true, name: true, academicYearId: true },
+        },
       },
     }),
     prisma.classroom.findUnique({
@@ -1168,6 +1170,7 @@ export async function assignHomeroomClassroomAction(input: {
       select: {
         id: true,
         name: true,
+        academicYearId: true,
         homeroomTeacherId: true,
         homeroomTeacher: { select: { user: { select: { name: true } } } },
       },
@@ -1178,36 +1181,61 @@ export async function assignHomeroomClassroomAction(input: {
     return { success: false, error: "Guru atau kelas tidak ditemukan." };
   }
 
-  if (
-    classroom.homeroomTeacherId !== null &&
-    classroom.homeroomTeacherId !== input.teacherId
-  ) {
-    return {
-      success: false,
-      error: `Kelas ${classroom.name} sudah memiliki Wali Kelas (${classroom.homeroomTeacher?.user.name ?? "Guru lain"}) dan tidak dapat ditimpa.`,
-    };
-  }
-
-  const prevHomeroom = teacher.homeroomClasses[0] ?? null;
-  if (prevHomeroom && prevHomeroom.id === classroom.id) {
+  if (classroom.homeroomTeacherId === input.teacherId) {
     return {
       success: false,
       error: `${teacher.user.name} sudah menjadi Wali Kelas ${classroom.name}.`,
     };
   }
 
-  await prisma.$transaction(async (tx) => {
-    if (prevHomeroom) {
-      await tx.classroom.update({
-        where: { id: prevHomeroom.id },
-        data: { homeroomTeacherId: null },
+  const takenMessage = (who: string) =>
+    `Kelas ${classroom.name} sudah memiliki Wali Kelas (${who}) dan tidak dapat ditimpa. Lepas Wali Kelas tersebut lebih dulu jika memang ingin diganti.`;
+
+  if (classroom.homeroomTeacherId !== null) {
+    return {
+      success: false,
+      error: takenMessage(classroom.homeroomTeacher?.user.name ?? "guru lain"),
+    };
+  }
+
+  // 1 guru = 1 kelas wali per tahun ajaran; kelas wali lama (tahun yang sama) dipindahkan
+  const prevHomeroom =
+    teacher.homeroomClasses.find(
+      (c) => c.academicYearId === classroom.academicYearId
+    ) ?? null;
+
+  try {
+    await prisma.$transaction(async (tx) => {
+      // Klaim atomik: hanya berhasil jika kelas MASIH kosong saat ini.
+      // Mencegah dua admin menetapkan wali berbeda pada kelas yang sama bersamaan.
+      const claimed = await tx.classroom.updateMany({
+        where: { id: classroom.id, homeroomTeacherId: null },
+        data: { homeroomTeacherId: input.teacherId },
       });
-    }
-    await tx.classroom.update({
-      where: { id: classroom.id },
-      data: { homeroomTeacherId: input.teacherId },
+      if (claimed.count === 0) throw new Error("HOMEROOM_TAKEN");
+
+      if (prevHomeroom) {
+        await tx.classroom.updateMany({
+          where: { id: prevHomeroom.id, homeroomTeacherId: input.teacherId },
+          data: { homeroomTeacherId: null },
+        });
+      }
     });
-  });
+  } catch (err) {
+    if (err instanceof Error && err.message === "HOMEROOM_TAKEN") {
+      const latest = await prisma.classroom.findUnique({
+        where: { id: classroom.id },
+        select: {
+          homeroomTeacher: { select: { user: { select: { name: true } } } },
+        },
+      });
+      return {
+        success: false,
+        error: takenMessage(latest?.homeroomTeacher?.user.name ?? "guru lain"),
+      };
+    }
+    throw err;
+  }
 
   await logActivity({
     actorId: admin.id,
@@ -1215,19 +1243,24 @@ export async function assignHomeroomClassroomAction(input: {
     entityType: "Classroom",
     entityId: classroom.id,
     summary: prevHomeroom
-      ? `Mengubah penugasan Wali Kelas ${teacher.user.name} dari ${prevHomeroom.name} ke ${classroom.name}.`
+      ? `Memindahkan Wali Kelas ${teacher.user.name} dari ${prevHomeroom.name} ke ${classroom.name}.`
       : `Menetapkan ${teacher.user.name} sebagai Wali Kelas ${classroom.name}.`,
   });
 
+  revalidateHomeroomPages(input.teacherId);
+  return { success: true };
+}
+
+function revalidateHomeroomPages(teacherId: string) {
   revalidatePath("/admin/teachers");
-  revalidatePath(`/admin/teachers/${input.teacherId}`);
+  revalidatePath(`/admin/teachers/${teacherId}`);
   revalidatePath("/admin/academics");
+  revalidatePath("/admin/academics/classrooms/[id]", "page");
   revalidatePath("/teacher/profile");
   revalidatePath("/teacher/classes");
   revalidatePath("/teacher/dashboard");
   revalidatePath("/student/profile");
   revalidatePath("/student/dashboard");
-  return { success: true };
 }
 
 export async function removeHomeroomClassroomAction(input: {
@@ -1237,18 +1270,31 @@ export async function removeHomeroomClassroomAction(input: {
   const { user: admin } = await requireSuperAdmin();
   const classroom = await prisma.classroom.findUnique({
     where: { id: input.classroomId },
-    select: { id: true, name: true, homeroomTeacherId: true },
+    select: {
+      id: true,
+      name: true,
+      homeroomTeacherId: true,
+      homeroomTeacher: { select: { user: { select: { name: true } } } },
+    },
   });
   if (!classroom) {
     return { success: false, error: "Kelas tidak ditemukan." };
   }
-
-  if (classroom.homeroomTeacherId === input.teacherId) {
-    await prisma.classroom.update({
-      where: { id: classroom.id },
-      data: { homeroomTeacherId: null },
-    });
+  if (classroom.homeroomTeacherId !== input.teacherId) {
+    return {
+      success: false,
+      error: `Guru ini bukan Wali Kelas ${classroom.name}${
+        classroom.homeroomTeacher
+          ? ` (Wali Kelas saat ini: ${classroom.homeroomTeacher.user.name})`
+          : ""
+      }.`,
+    };
   }
+
+  await prisma.classroom.updateMany({
+    where: { id: classroom.id, homeroomTeacherId: input.teacherId },
+    data: { homeroomTeacherId: null },
+  });
 
   await logActivity({
     actorId: admin.id,
@@ -1258,14 +1304,7 @@ export async function removeHomeroomClassroomAction(input: {
     summary: `Melepas penugasan Wali Kelas untuk ${classroom.name}.`,
   });
 
-  revalidatePath("/admin/teachers");
-  revalidatePath(`/admin/teachers/${input.teacherId}`);
-  revalidatePath("/admin/academics");
-  revalidatePath("/teacher/profile");
-  revalidatePath("/teacher/classes");
-  revalidatePath("/teacher/dashboard");
-  revalidatePath("/student/profile");
-  revalidatePath("/student/dashboard");
+  revalidateHomeroomPages(input.teacherId);
   return { success: true };
 }
 

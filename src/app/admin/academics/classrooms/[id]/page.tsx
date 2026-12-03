@@ -1,11 +1,12 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, ShieldCheck, Users } from "lucide-react";
+import { ArrowLeft, Users } from "lucide-react";
 import { requireSuperAdmin } from "@/lib/session";
 import { prisma } from "@/lib/db";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ClassroomStudentsManager } from "@/components/admin/classroom-students-manager";
+import { HomeroomBadge } from "@/components/shared/homeroom-badge";
 
 export default async function AdminClassroomDetailPage({
   params,
@@ -101,20 +102,23 @@ export default async function AdminClassroomDetailPage({
               {sortedStudents.length} / {classroom.capacity} siswa
             </span>
           </p>
-          <p className="text-xs text-muted-foreground flex items-center gap-1.5">
-            <ShieldCheck className="h-3.5 w-3.5 text-primary" />
-            Wali Kelas:{" "}
+          <div className="flex flex-wrap items-center gap-2 pt-1">
             {classroom.homeroomTeacher ? (
-              <Link
-                href={`/admin/teachers/${classroom.homeroomTeacher.id}`}
-                className="font-medium text-foreground underline-offset-4 hover:underline"
-              >
-                {classroom.homeroomTeacher.user.name}
-              </Link>
+              <>
+                <HomeroomBadge size="md" />
+                <Link
+                  href={`/admin/teachers/${classroom.homeroomTeacher.id}`}
+                  className="text-sm font-semibold text-foreground underline-offset-4 hover:underline"
+                >
+                  {classroom.homeroomTeacher.user.name}
+                </Link>
+              </>
             ) : (
-              <span>Belum ditetapkan</span>
+              <span className="rounded-full border border-dashed border-border px-2.5 py-1 text-xs font-medium text-foreground/80">
+                Belum ada Wali Kelas
+              </span>
             )}
-          </p>
+          </div>
         </div>
       </div>
 

@@ -1,10 +1,10 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, ShieldCheck } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import { requireSuperAdmin } from "@/lib/session";
 import { prisma } from "@/lib/db";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { HomeroomBadge } from "@/components/shared/homeroom-badge";
 import { TeacherAssignmentManager } from "@/components/admin/teacher-assignment-manager";
 
 export default async function AdminTeacherDetailPage({
@@ -48,6 +48,7 @@ export default async function AdminTeacherDetailPage({
       select: {
         id: true,
         name: true,
+        major: { select: { code: true } },
         homeroomTeacherId: true,
         homeroomTeacher: {
           select: { user: { select: { name: true } } },
@@ -74,10 +75,7 @@ export default async function AdminTeacherDetailPage({
             {teacher.user.name}
           </h1>
           {teacher.homeroomClasses.map((hc) => (
-            <Badge key={hc.id} variant="secondary" className="gap-1">
-              <ShieldCheck className="h-3.5 w-3.5 text-primary" />
-              Wali Kelas {hc.name}
-            </Badge>
+            <HomeroomBadge key={hc.id} classroomName={hc.name} size="lg" />
           ))}
         </div>
         <p className="text-sm text-muted-foreground">
@@ -108,6 +106,7 @@ export default async function AdminTeacherDetailPage({
         classrooms={classrooms.map((c) => ({
           id: c.id,
           name: c.name,
+          majorCode: c.major.code,
           homeroomTeacherId: c.homeroomTeacherId,
           homeroomTeacherName: c.homeroomTeacher?.user.name ?? null,
         }))}

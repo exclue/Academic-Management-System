@@ -77,7 +77,7 @@ export default async function StudentDashboardPage() {
                 &middot; Wali Kelas:{" "}
                 <Link
                   href={`/student/teachers/${homeroomTeacher.id}`}
-                  className="font-medium text-foreground underline-offset-4 hover:underline"
+                  className="font-semibold text-primary underline-offset-4 hover:underline"
                 >
                   {homeroomTeacher.user.name}
                 </Link>

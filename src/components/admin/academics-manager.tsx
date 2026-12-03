@@ -329,7 +329,11 @@ export function AcademicsManager({
                     <p className="text-xs text-muted-foreground flex items-center gap-1">
                       <Users className="h-3 w-3" />
                       {c.studentCount} / {c.capacity} siswa
-                      {c.homeroomName ? ` · Wali: ${c.homeroomName}` : ""}
+                      {c.homeroomName ? (
+                        <span className="ml-1 font-semibold text-primary">
+                          · Wali: {c.homeroomName}
+                        </span>
+                      ) : null}
                     </p>
                   </div>
                   <Button

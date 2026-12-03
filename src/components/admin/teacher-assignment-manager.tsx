@@ -1,7 +1,14 @@
 "use client";
 
 import { useMemo, useState, useTransition } from "react";
-import { BookOpen, CheckSquare, Plus, ShieldCheck, Trash2 } from "lucide-react";
+import {
+  BookOpen,
+  CheckSquare,
+  Lock,
+  Plus,
+  ShieldCheck,
+  Trash2,
+} from "lucide-react";
 import { toast } from "sonner";
 import {
   assignHomeroomClassroomAction,
@@ -10,7 +17,8 @@ import {
   removeTeacherAssignmentAction,
 } from "@/services/admin-actions";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
-import { Badge } from "@/components/ui/badge";
+import { HomeroomBadge } from "@/components/shared/homeroom-badge";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -47,6 +55,7 @@ interface HomeroomClassItem {
 interface ClassroomOption {
   id: string;
   name: string;
+  majorCode: string;
   homeroomTeacherId: string | null;
   homeroomTeacherName: string | null;
 }
@@ -72,12 +81,26 @@ export function TeacherAssignmentManager({
     []
   );
 
+  // Semua kelas ditampilkan: kosong (bisa dipilih), milik guru ini, atau terkunci wali lain
+  const homeroomOptions = useMemo(() => {
+    const rank = (c: ClassroomOption) =>
+      c.homeroomTeacherId === null ? 0 : c.homeroomTeacherId === teacherId ? 1 : 2;
+    return [...classrooms].sort(
+      (a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, "id")
+    );
+  }, [classrooms, teacherId]);
   const availableHomeroomCandidates = useMemo(
     () => classrooms.filter((c) => c.homeroomTeacherId === null),
     [classrooms]
   );
+  const lockedCount = classrooms.filter(
+    (c) => c.homeroomTeacherId !== null && c.homeroomTeacherId !== teacherId
+  ).length;
   const alreadyHasHomeroom = homeroomClasses.length >= 1;
   const [homeroomClassroomId, setHomeroomClassroomId] = useState<string>("");
+  const selectedHomeroomClass = classrooms.find(
+    (c) => c.id === homeroomClassroomId
+  );
   const [confirmAssignHomeroomOpen, setConfirmAssignHomeroomOpen] =
     useState(false);
   const [confirmRemoveHomeroom, setConfirmRemoveHomeroom] =
@@ -172,83 +195,161 @@ export function TeacherAssignmentManager({
             <ShieldCheck className="h-5 w-5 text-primary" />
             <CardTitle>Penugasan Wali Kelas</CardTitle>
           </div>
-          <CardDescription>
-            Setiap guru hanya dapat menjadi Wali Kelas untuk maksimal 1 kelas.
-            Anda dapat mengubah atau melepas kelas binaan guru ini jika terjadi
-            kesalahan input, namun kelas yang sudah memiliki Wali Kelas lain
-            tidak dapat ditimpa.
+          <CardDescription className="text-sm">
+            Satu guru maksimal satu kelas. Kelas yang sudah punya Wali Kelas
+            terkunci dan tidak bisa diambil guru lain. Lepas wali sebelumnya
+            dulu jika ingin menggantinya.
           </CardDescription>
         </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="flex flex-wrap items-center gap-3">
-            <Select
-              value={homeroomClassroomId}
-              onValueChange={setHomeroomClassroomId}
-            >
-              <SelectTrigger className="w-[320px]">
-                <SelectValue
-                  placeholder={
-                    alreadyHasHomeroom
-                      ? "Ganti ke kelas lain (tanpa Wali Kelas)"
-                      : "Pilih kelas tanpa Wali Kelas"
-                  }
-                />
-              </SelectTrigger>
-              <SelectContent>
-                {availableHomeroomCandidates.map((c) => (
-                  <SelectItem key={c.id} value={c.id}>
-                    {c.name} (Belum ada wali kelas)
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+        <CardContent className="space-y-5">
+          {/* Status saat ini: selalu jelas terbaca */}
+          {homeroomClasses.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-border p-4 text-sm text-foreground/80">
+              Guru ini belum menjadi Wali Kelas di kelas mana pun.
+            </div>
+          ) : (
+            homeroomClasses.map((hc) => (
+              <div
+                key={hc.id}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border-2 border-primary/60 bg-primary/5 p-4"
+              >
+                <div className="space-y-1.5">
+                  <HomeroomBadge classroomName={hc.name} size="lg" />
+                  <p className="text-sm text-foreground/80">
+                    Tahun ajaran {hc.academicYearName}
+                  </p>
+                </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="border-destructive/50 text-destructive hover:text-destructive"
+                  disabled={isPending}
+                  onClick={() => setConfirmRemoveHomeroom(hc)}
+                >
+                  <Trash2 className="mr-1.5 h-4 w-4" />
+                  Lepas Wali Kelas
+                </Button>
+              </div>
+            ))
+          )}
 
-            <Button
-              onClick={() => {
-                if (!homeroomClassroomId) {
-                  toast.error("Pilih kelas terlebih dahulu.");
-                  return;
-                }
-                setConfirmAssignHomeroomOpen(true);
-              }}
-              disabled={isPending || availableHomeroomCandidates.length === 0}
-            >
-              <Plus className="mr-1.5 h-4 w-4" />
-              {alreadyHasHomeroom ? "Ubah Kelas Wali" : "Tetapkan Wali Kelas"}
-            </Button>
+          {/* Pilih kelas */}
+          <div className="space-y-2">
+            <p className="text-sm font-medium">
+              {alreadyHasHomeroom ? "Pindahkan ke kelas lain" : "Pilih kelas"}
+            </p>
+            <div className="flex flex-col gap-3 sm:flex-row">
+              <Select
+                value={homeroomClassroomId}
+                onValueChange={setHomeroomClassroomId}
+              >
+                <SelectTrigger className="h-10 w-full sm:max-w-md">
+                  <SelectValue>
+                    {(value: string | null) => {
+                      const chosen = classrooms.find((c) => c.id === value);
+                      if (chosen) return `${chosen.name} · ${chosen.majorCode}`;
+                      return (
+                        <span className="text-muted-foreground">
+                          {availableHomeroomCandidates.length === 0
+                            ? "Semua kelas sudah punya Wali Kelas"
+                            : "Pilih kelas yang masih kosong"}
+                        </span>
+                      );
+                    }}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {homeroomOptions.map((c) => {
+                    const own = c.homeroomTeacherId === teacherId;
+                    const taken = c.homeroomTeacherId !== null && !own;
+                    return (
+                      <SelectItem
+                        key={c.id}
+                        value={c.id}
+                        disabled={own || taken}
+                      >
+                        <span className="flex items-center gap-2">
+                          <span className="font-medium">
+                            {c.name}
+                            <span className="ml-1 text-muted-foreground">
+                              · {c.majorCode}
+                            </span>
+                          </span>
+                          {own ? (
+                            <span className="rounded-full bg-primary px-2 py-0.5 text-[11px] font-semibold text-primary-foreground">
+                              Kelas wali Anda
+                            </span>
+                          ) : taken ? (
+                            <span className="flex items-center gap-1 text-xs font-medium text-destructive">
+                              <Lock className="h-3 w-3" />
+                              Wali: {c.homeroomTeacherName ?? "guru lain"}
+                            </span>
+                          ) : (
+                            <span className="text-xs text-emerald-600">
+                              Kosong
+                            </span>
+                          )}
+                        </span>
+                      </SelectItem>
+                    );
+                  })}
+                </SelectContent>
+              </Select>
+
+              <Button
+                className="h-10"
+                onClick={() => setConfirmAssignHomeroomOpen(true)}
+                disabled={isPending || !homeroomClassroomId}
+              >
+                <Plus className="mr-1.5 h-4 w-4" />
+                {alreadyHasHomeroom ? "Pindahkan Wali Kelas" : "Tetapkan Wali Kelas"}
+              </Button>
+            </div>
           </div>
 
-          <div className="divide-y divide-border rounded-lg border border-border">
-            {homeroomClasses.length === 0 ? (
-              <p className="p-4 text-sm text-muted-foreground">
-                Guru ini belum ditetapkan sebagai Wali Kelas untuk kelas mana pun.
-              </p>
-            ) : (
-              homeroomClasses.map((hc) => (
-                <div
-                  key={hc.id}
-                  className="flex items-center justify-between px-4 py-3 text-sm"
-                >
-                  <div className="flex items-center gap-2">
-                    <Badge variant="secondary">Wali Kelas</Badge>
-                    <span className="font-medium">{hc.name}</span>
-                    <span className="text-muted-foreground">
-                      (TA {hc.academicYearName})
-                    </span>
-                  </div>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="text-destructive"
-                    disabled={isPending}
-                    title="Lepas Wali Kelas"
-                    onClick={() => setConfirmRemoveHomeroom(hc)}
+          {/* Peta status semua kelas */}
+          <div className="space-y-2">
+            <p className="text-sm font-medium">
+              Status Wali Kelas semua kelas
+              {lockedCount > 0 ? (
+                <span className="ml-2 text-xs font-normal text-muted-foreground">
+                  {lockedCount} terkunci wali lain
+                </span>
+              ) : null}
+            </p>
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {homeroomOptions.map((c) => {
+                const own = c.homeroomTeacherId === teacherId;
+                const taken = c.homeroomTeacherId !== null && !own;
+                return (
+                  <div
+                    key={c.id}
+                    className={cn(
+                      "flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm",
+                      own && "border-primary bg-primary/10",
+                      taken && "border-border bg-muted/40",
+                      !own && !taken && "border-dashed border-border"
+                    )}
                   >
-                    <Trash2 className="h-4 w-4" />
-                  </Button>
-                </div>
-              ))
-            )}
+                    <span className="font-medium">{c.name}</span>
+                    {own ? (
+                      <span className="text-xs font-semibold text-primary">
+                        Wali: guru ini
+                      </span>
+                    ) : taken ? (
+                      <span className="flex items-center gap-1 truncate text-xs font-medium text-foreground/80">
+                        <Lock className="h-3 w-3 shrink-0" />
+                        <span className="truncate">
+                          {c.homeroomTeacherName ?? "Guru lain"}
+                        </span>
+                      </span>
+                    ) : (
+                      <span className="text-xs text-emerald-600">Kosong</span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </CardContent>
       </Card>
@@ -398,11 +499,15 @@ export function TeacherAssignmentManager({
         onOpenChange={setConfirmAssignHomeroomOpen}
         title={
           alreadyHasHomeroom
-            ? "Apakah kamu yakin ingin mengubah kelas Wali Kelas guru ini?"
-            : "Apakah kamu yakin ingin menetapkan guru ini sebagai Wali Kelas?"
+            ? `Pindahkan Wali Kelas ke ${selectedHomeroomClass?.name ?? "kelas ini"}?`
+            : `Tetapkan sebagai Wali Kelas ${selectedHomeroomClass?.name ?? ""}?`
         }
-        description="Penugasan Wali Kelas maksimal 1 kelas per guru dan tidak akan menimpa kelas milik wali kelas lain."
-        confirmLabel={alreadyHasHomeroom ? "Ya, Ubah Kelas" : "Ya, Tetapkan Wali Kelas"}
+        description={
+          alreadyHasHomeroom
+            ? `Guru ini akan dilepas dari ${homeroomClasses[0]?.name ?? "kelas lama"} dan menjadi Wali Kelas ${selectedHomeroomClass?.name ?? "kelas baru"}. Kelas yang sudah punya wali lain tidak akan ditimpa.`
+            : "Penugasan ini tidak akan menimpa kelas yang sudah punya Wali Kelas lain."
+        }
+        confirmLabel={alreadyHasHomeroom ? "Ya, Pindahkan" : "Ya, Tetapkan Wali Kelas"}
         destructive={false}
         loading={isPending}
         onConfirm={() => {
