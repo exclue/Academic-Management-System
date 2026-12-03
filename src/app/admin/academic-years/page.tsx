@@ -1,18 +1,29 @@
 import { requireSuperAdmin } from "@/lib/session";
 import { prisma } from "@/lib/db";
 import { AcademicYearsManager } from "@/components/admin/academic-years-manager";
+import {
+  getRealTimeAcademicPeriod,
+  validateSemesterActivationTime,
+} from "@/lib/academic-calendar";
 
-/** "2026/2027" -> "2027/2028" dan tanggalnya digeser satu tahun. */
+/** Saran tahun ajaran berikutnya yang realistis dan sesuai kalender real-time. */
 function suggestNextYear(
-  current: { name: string; startDate: Date; endDate: Date } | undefined
+  current: { name: string; startDate: Date; endDate: Date } | undefined,
+  existingNames: Set<string>,
+  now: Date
 ) {
-  const shift = (d: Date) => {
-    const n = new Date(d);
-    n.setFullYear(n.getFullYear() + 1);
-    return n.toISOString().slice(0, 10);
-  };
+  const period = getRealTimeAcademicPeriod(now);
+  // Prioritaskan tahun ajaran berjalan real-time bila belum ada
+  if (!existingNames.has(period.academicYearName)) {
+    const y = period.schoolStartYear;
+    return {
+      name: `${y}/${y + 1}`,
+      startDate: `${y}-07-13`,
+      endDate: `${y + 1}-06-19`,
+    };
+  }
   if (!current) {
-    const y = new Date().getFullYear();
+    const y = period.schoolStartYear;
     return {
       name: `${y}/${y + 1}`,
       startDate: `${y}-07-13`,
@@ -20,15 +31,29 @@ function suggestNextYear(
     };
   }
   const m = current.name.match(/(\d{4})\s*\/\s*(\d{4})/);
+  if (m) {
+    const y = Number(m[1]) + 1;
+    return {
+      name: `${y}/${y + 1}`,
+      startDate: `${y}-07-13`,
+      endDate: `${y + 1}-06-19`,
+    };
+  }
+  const nextStart = new Date(current.startDate);
+  nextStart.setFullYear(nextStart.getFullYear() + 1);
+  const nextEnd = new Date(current.endDate);
+  nextEnd.setFullYear(nextEnd.getFullYear() + 1);
   return {
-    name: m ? `${Number(m[1]) + 1}/${Number(m[2]) + 1}` : `${current.name} (baru)`,
-    startDate: shift(current.startDate),
-    endDate: shift(current.endDate),
+    name: `${current.name} (baru)`,
+    startDate: nextStart.toISOString().slice(0, 10),
+    endDate: nextEnd.toISOString().slice(0, 10),
   };
 }
 
 export default async function AdminAcademicYearsPage() {
   await requireSuperAdmin();
+  const now = new Date();
+  const realPeriod = getRealTimeAcademicPeriod(now);
 
   const [years, grades, classes] = await Promise.all([
     prisma.academicYear.findMany({
@@ -39,7 +64,7 @@ export default async function AdminAcademicYearsPage() {
     prisma.classroom.findMany({
       where: {
         isActive: true,
-        students: { some: { status: "ACTIVE", user: { deletedAt: null } } },
+        academicYear: { isCurrent: true },
       },
       orderBy: { name: "asc" },
       select: {
@@ -56,9 +81,15 @@ export default async function AdminAcademicYearsPage() {
   ]);
 
   const current = years.find((y) => y.isCurrent) ?? years[0];
+  const existingNames = new Set(years.map((y) => y.name));
 
   return (
     <AcademicYearsManager
+      realTimeInfo={{
+        nowIso: now.toISOString(),
+        academicYearName: realPeriod.academicYearName,
+        semesterLabel: realPeriod.semesterLabel,
+      }}
       years={years.map((y) => ({
         id: y.id,
         name: y.name,
@@ -66,12 +97,25 @@ export default async function AdminAcademicYearsPage() {
         endDate: y.endDate.toISOString(),
         isCurrent: y.isCurrent,
         promotionApplied: y.promotionApplied,
-        semesters: y.semesters.map((s) => ({
-          id: s.id,
-          name: s.name,
-          number: s.number,
-          isCurrent: s.isCurrent,
-        })),
+        semesters: y.semesters.map((s) => {
+          const check = validateSemesterActivationTime(
+            {
+              startDate: s.startDate,
+              label: s.name,
+              academicYearName: y.name,
+              endYear: y.endDate.getFullYear(),
+            },
+            now
+          );
+          return {
+            id: s.id,
+            name: s.name,
+            number: s.number,
+            isCurrent: s.isCurrent,
+            startDate: s.startDate.toISOString(),
+            lockReason: check.valid ? null : check.error,
+          };
+        }),
       }))}
       grades={grades.map((g) => ({ id: g.id, code: g.code, order: g.order }))}
       sourceClasses={classes.map((c) => ({
@@ -90,7 +134,7 @@ export default async function AdminAcademicYearsPage() {
           classroomName: c.name,
         }))
       )}
-      suggested={suggestNextYear(current)}
+      suggested={suggestNextYear(current, existingNames, now)}
     />
   );
 }

@@ -7,6 +7,10 @@ import { requireSuperAdmin } from "@/lib/session";
 import { logActivity } from "@/lib/audit";
 import { nextClassroomName, nextGrade } from "@/lib/year-rollover";
 import {
+  validateAcademicYearTimeWindow,
+  validateSemesterActivationTime,
+} from "@/lib/academic-calendar";
+import {
   announcementSchema,
   classroomSchema,
   roomScheduleSchema,
@@ -200,15 +204,22 @@ export async function bulkImportStudentsAction(
     };
   }
 
-  const [majors, gradeLevels, currentYear, classrooms] = await Promise.all([
-    prisma.major.findMany(),
-    prisma.gradeLevel.findMany(),
-    prisma.academicYear.findFirst({ where: { isCurrent: true } }),
-    prisma.classroom.findMany({
-      where: { isActive: true },
-      select: { id: true, name: true, majorId: true, gradeLevelId: true },
-    }),
-  ]);
+  const [majors, gradeLevels, currentYear, classrooms, explicitDefaultClassroom] =
+    await Promise.all([
+      prisma.major.findMany(),
+      prisma.gradeLevel.findMany(),
+      prisma.academicYear.findFirst({ where: { isCurrent: true } }),
+      prisma.classroom.findMany({
+        where: { isActive: true, academicYear: { isCurrent: true } },
+        select: { id: true, name: true, majorId: true, gradeLevelId: true },
+      }),
+      options?.defaultClassroomId
+        ? prisma.classroom.findUnique({
+            where: { id: options.defaultClassroomId },
+            select: { id: true, name: true, majorId: true, gradeLevelId: true },
+          })
+        : Promise.resolve(null),
+    ]);
 
   const majorMap = new Map(majors.map((m) => [m.code.toUpperCase(), m.id]));
   const gradeMap = new Map(gradeLevels.map((g) => [g.code.toUpperCase(), g.id]));
@@ -216,9 +227,10 @@ export async function bulkImportStudentsAction(
     classrooms.map((c) => [c.name.toUpperCase(), c])
   );
   const classById = new Map(classrooms.map((c) => [c.id, c]));
-  const defaultClassroom = options?.defaultClassroomId
-    ? classById.get(options.defaultClassroomId) ?? null
-    : null;
+  const defaultClassroom = explicitDefaultClassroom
+    ?? (options?.defaultClassroomId
+      ? classById.get(options.defaultClassroomId) ?? null
+      : null);
 
   const created: {
     name: string;
@@ -238,10 +250,11 @@ export async function bulkImportStudentsAction(
     const email = (
       row.email?.trim() || (nis ? `${nis.toLowerCase()}@nis.ams.local` : "")
     ).toLowerCase();
-    const rowClassroom = row.classroomName
-      ? classByName.get(row.classroomName.trim().toUpperCase()) ??
-        defaultClassroom
-      : defaultClassroom;
+    const rowClassroom =
+      defaultClassroom ??
+      (row.classroomName
+        ? classByName.get(row.classroomName.trim().toUpperCase()) ?? null
+        : null);
 
     const majorId =
       rowClassroom?.majorId ??
@@ -1439,14 +1452,21 @@ export async function createClassroomAction(input: unknown): Promise<ActionResul
 
 export async function deleteClassroomAction(id: string): Promise<ActionResult> {
   const { user: admin } = await requireSuperAdmin();
-  const count = await prisma.student.count({ where: { classroomId: id } });
+  const count = await prisma.student.count({
+    where: { classroomId: id, status: "ACTIVE", user: { deletedAt: null } },
+  });
   if (count > 0) {
     return {
       success: false,
       error: "Tidak dapat menghapus kelas yang masih memiliki siswa aktif.",
     };
   }
-  await prisma.classroom.delete({ where: { id } });
+  await prisma.$transaction(async (tx) => {
+    await tx.teacherAssignment.deleteMany({ where: { classroomId: id } });
+    await tx.roomSchedule.deleteMany({ where: { classroomId: id } });
+    await tx.assignmentClass.deleteMany({ where: { classroomId: id } });
+    await tx.classroom.delete({ where: { id } });
+  });
   await logActivity({
     actorId: admin.id,
     action: "CLASSROOM_DELETED",
@@ -1454,7 +1474,22 @@ export async function deleteClassroomAction(id: string): Promise<ActionResult> {
     entityId: id,
     summary: `Menghapus ruang kelas (${id}).`,
   });
-  revalidatePath("/admin/academics");
+  for (const path of [
+    "/admin/academics",
+    "/admin/teachers",
+    "/admin/scheduling",
+    "/admin/students",
+    "/admin/dashboard",
+    "/teacher/dashboard",
+    "/teacher/classes",
+    "/teacher/assignments",
+    "/teacher/assignments/create",
+    "/teacher/gradebook",
+    "/student/dashboard",
+    "/student/schedule",
+  ]) {
+    revalidatePath(path);
+  }
   return { success: true };
 }
 
@@ -1652,9 +1687,23 @@ export async function createAcademicYearAction(input: {
   setAsCurrent?: boolean;
 }): Promise<ActionResult<{ id: string }>> {
   const { user: admin } = await requireSuperAdmin();
-  if (!input.name.trim()) {
+  const cleanName = input.name.trim();
+  if (!cleanName) {
     return { success: false, error: "Nama tahun ajaran wajib diisi" };
   }
+  const start = new Date(input.startDate);
+  const end = new Date(input.endDate);
+  const timeCheck = validateAcademicYearTimeWindow({
+    name: cleanName,
+    startDate: start,
+    endDate: end,
+  });
+  if (!timeCheck.valid) {
+    return { success: false, error: timeCheck.error };
+  }
+  const midMs = start.getTime() + (end.getTime() - start.getTime()) / 2;
+  const midDate = new Date(midMs);
+
   try {
     const created = await prisma.$transaction(async (tx) => {
       if (input.setAsCurrent) {
@@ -1663,9 +1712,9 @@ export async function createAcademicYearAction(input: {
       }
       const year = await tx.academicYear.create({
         data: {
-          name: input.name.trim(),
-          startDate: new Date(input.startDate),
-          endDate: new Date(input.endDate),
+          name: cleanName,
+          startDate: start,
+          endDate: end,
           isCurrent: Boolean(input.setAsCurrent),
           isPublished: true,
         },
@@ -1676,16 +1725,16 @@ export async function createAcademicYearAction(input: {
             academicYearId: year.id,
             name: "Ganjil",
             number: 1,
-            startDate: new Date(input.startDate),
-            endDate: new Date(input.startDate),
+            startDate: start,
+            endDate: midDate,
             isCurrent: Boolean(input.setAsCurrent),
           },
           {
             academicYearId: year.id,
             name: "Genap",
             number: 2,
-            startDate: new Date(input.endDate),
-            endDate: new Date(input.endDate),
+            startDate: midDate,
+            endDate: end,
             isCurrent: false,
           },
         ],
@@ -1717,6 +1766,16 @@ export async function setActiveSemesterAction(
   });
   if (!sem) return { success: false, error: "Semester tidak ditemukan" };
 
+  const timeCheck = validateSemesterActivationTime({
+    startDate: sem.startDate,
+    label: sem.name,
+    academicYearName: sem.academicYear.name,
+    endYear: sem.academicYear.endDate.getFullYear(),
+  });
+  if (!timeCheck.valid) {
+    return { success: false, error: timeCheck.error };
+  }
+
   await prisma.$transaction(async (tx) => {
     await tx.academicYear.updateMany({ data: { isCurrent: false } });
     await tx.semester.updateMany({ data: { isCurrent: false } });
@@ -1738,8 +1797,20 @@ export async function setActiveSemesterAction(
     summary: `Mengaktifkan ${sem.academicYear.name} Semester ${sem.name}.`,
   });
 
-  revalidatePath("/admin/academic-years");
-  revalidatePath("/admin/settings");
+  for (const path of [
+    "/admin/academic-years",
+    "/admin/academics",
+    "/admin/teachers",
+    "/admin/students",
+    "/admin/scheduling",
+    "/admin/settings",
+    "/admin/dashboard",
+    "/teacher/dashboard",
+    "/teacher/classes",
+    "/student/dashboard",
+  ]) {
+    revalidatePath(path);
+  }
   return { success: true };
 }
 
@@ -1856,8 +1927,13 @@ export async function startNewAcademicYearAction(input: {
   if (!name) return { success: false, error: "Nama tahun ajaran wajib diisi." };
   const start = new Date(input.startDate);
   const end = new Date(input.endDate);
-  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) {
-    return { success: false, error: "Tanggal mulai dan berakhir tidak valid." };
+  const timeCheck = validateAcademicYearTimeWindow({
+    name,
+    startDate: start,
+    endDate: end,
+  });
+  if (!timeCheck.valid) {
+    return { success: false, error: timeCheck.error };
   }
   if (input.classroomIds.length === 0) {
     return { success: false, error: "Pilih minimal satu kelas yang ikut dipindahkan." };

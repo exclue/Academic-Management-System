@@ -2,6 +2,7 @@
 
 import { useMemo, useState, useTransition } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { format } from "date-fns";
 import { Bell, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -33,11 +34,19 @@ export function NotificationList({
   items: NotificationItem[];
   emptyDescription: string;
 }) {
-  const [list, setList] = useState(items);
+  const router = useRouter();
+  const [hiddenIds, setHiddenIds] = useState<Set<string>>(new Set());
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<string[]>([]);
+  const [confirmOne, setConfirmOne] = useState<string | null>(null);
+  const [confirmSelected, setConfirmSelected] = useState(false);
   const [confirmAll, setConfirmAll] = useState(false);
   const [isPending, startTransition] = useTransition();
+
+  const list = useMemo(
+    () => items.filter((n) => !hiddenIds.has(n.id)),
+    [items, hiddenIds]
+  );
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -52,46 +61,69 @@ export function NotificationList({
   }
 
   function removeOne(id: string) {
-    const snapshot = list;
-    setList((l) => l.filter((n) => n.id !== id));
+    setHiddenIds((prev) => new Set(prev).add(id));
     setSelected((s) => s.filter((x) => x !== id));
     startTransition(async () => {
       const res = await deleteNotificationAction(id);
       if (!res.success) {
-        setList(snapshot);
+        setHiddenIds((prev) => {
+          const next = new Set(prev);
+          next.delete(id);
+          return next;
+        });
         toast.error(res.error ?? "Gagal menghapus notifikasi");
+        return;
       }
+      toast.success("Notifikasi dihapus");
+      router.refresh();
     });
   }
 
   function removeSelected() {
     const ids = selected;
-    const snapshot = list;
-    setList((l) => l.filter((n) => !ids.includes(n.id)));
+    setHiddenIds((prev) => {
+      const next = new Set(prev);
+      for (const id of ids) next.add(id);
+      return next;
+    });
     setSelected([]);
     startTransition(async () => {
       const res = await deleteNotificationsAction(ids);
       if (!res.success) {
-        setList(snapshot);
+        setHiddenIds((prev) => {
+          const next = new Set(prev);
+          for (const id of ids) next.delete(id);
+          return next;
+        });
         toast.error(res.error ?? "Gagal menghapus notifikasi");
         return;
       }
       toast.success(`${res.count ?? ids.length} notifikasi dihapus`);
+      router.refresh();
     });
   }
 
   function removeAll() {
-    const snapshot = list;
-    setList([]);
+    const allIds = list.map((n) => n.id);
+    setHiddenIds((prev) => {
+      const next = new Set(prev);
+      for (const id of allIds) next.add(id);
+      return next;
+    });
     setSelected([]);
     startTransition(async () => {
       const res = await deleteAllNotificationsAction();
       if (!res.success) {
-        setList(snapshot);
+        setHiddenIds((prev) => {
+          const next = new Set(prev);
+          for (const id of allIds) next.delete(id);
+          return next;
+        });
         toast.error(res.error ?? "Gagal menghapus notifikasi");
         return;
       }
       toast.success("Semua notifikasi dihapus");
+      router.refresh();
     });
   }
 
@@ -135,7 +167,7 @@ export function NotificationList({
               size="sm"
               variant="destructive"
               disabled={isPending}
-              onClick={removeSelected}
+              onClick={() => setConfirmSelected(true)}
             >
               <Trash2 className="mr-1.5 h-3.5 w-3.5" />
               Hapus terpilih ({selected.length})
@@ -186,7 +218,8 @@ export function NotificationList({
                   variant="ghost"
                   className="h-8 w-8 text-muted-foreground hover:text-destructive"
                   title="Hapus notifikasi"
-                  onClick={() => removeOne(n.id)}
+                  disabled={isPending}
+                  onClick={() => setConfirmOne(n.id)}
                 >
                   <Trash2 className="h-4 w-4" />
                 </Button>
@@ -197,9 +230,34 @@ export function NotificationList({
       </div>
 
       <ConfirmDialog
+        open={Boolean(confirmOne)}
+        onOpenChange={(o) => !o && setConfirmOne(null)}
+        title="Apakah kamu yakin ingin menghapus notifikasi ini?"
+        description="Notifikasi yang dihapus tidak dapat dikembalikan."
+        confirmLabel="Ya, Hapus"
+        onConfirm={() => {
+          const targetId = confirmOne;
+          setConfirmOne(null);
+          if (targetId) removeOne(targetId);
+        }}
+      />
+
+      <ConfirmDialog
+        open={confirmSelected}
+        onOpenChange={setConfirmSelected}
+        title={`Apakah kamu yakin ingin menghapus ${selected.length} notifikasi terpilih?`}
+        description="Notifikasi yang terpilih akan dihapus permanen."
+        confirmLabel="Ya, Hapus Terpilih"
+        onConfirm={() => {
+          setConfirmSelected(false);
+          removeSelected();
+        }}
+      />
+
+      <ConfirmDialog
         open={confirmAll}
         onOpenChange={setConfirmAll}
-        title="Hapus semua notifikasi?"
+        title="Apakah kamu yakin ingin menghapus semua notifikasi?"
         description="Seluruh notifikasi Anda akan dihapus permanen."
         confirmLabel="Ya, Hapus Semua"
         onConfirm={() => {

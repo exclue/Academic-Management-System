@@ -19,8 +19,19 @@ export default async function AdminTeachersPage() {
       orderBy: { createdAt: "desc" },
       include: {
         user: { select: { id: true, name: true, email: true, accountStatus: true } },
-        _count: { select: { teacherAssignments: true } },
+        _count: {
+          select: {
+            teacherAssignments: {
+              where: {
+                isActive: true,
+                academicYear: { isCurrent: true },
+                classroom: { isActive: true },
+              },
+            },
+          },
+        },
         homeroomClasses: {
+          where: { isActive: true, academicYear: { isCurrent: true } },
           orderBy: { name: "asc" },
           select: { id: true, name: true },
         },

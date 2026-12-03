@@ -4,7 +4,12 @@ import { prisma } from "@/lib/db";
 export async function getTeacherAssignmentsContext(teacherId: string) {
   const [teacherAssignments, semesters] = await Promise.all([
     prisma.teacherAssignment.findMany({
-      where: { teacherId, isActive: true },
+      where: {
+        teacherId,
+        isActive: true,
+        academicYear: { isCurrent: true },
+        classroom: { isActive: true },
+      },
       include: {
         subject: { select: { id: true, code: true, name: true, isActive: true } },
         classroom: {
@@ -182,7 +187,12 @@ export async function getTeacherAnalyticsData(teacherId: string) {
         orderBy: { gradedAt: "asc" },
       }),
       prisma.teacherAssignment.findMany({
-        where: { teacherId, isActive: true },
+        where: {
+          teacherId,
+          isActive: true,
+          academicYear: { isCurrent: true },
+          classroom: { isActive: true },
+        },
         include: { classroom: { include: { _count: { select: { students: true } } } } },
       }),
     ]);

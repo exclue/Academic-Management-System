@@ -50,7 +50,7 @@ export default async function AdminStudentDetailPage({
     prisma.major.findMany({ orderBy: { code: "asc" } }),
     prisma.gradeLevel.findMany({ orderBy: { order: "asc" } }),
     prisma.classroom.findMany({
-      where: { isActive: true },
+      where: { isActive: true, academicYear: { isCurrent: true } },
       orderBy: { name: "asc" },
       select: {
         id: true,

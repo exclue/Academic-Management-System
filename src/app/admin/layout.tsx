@@ -9,11 +9,13 @@ export default async function AdminLayout({
 }) {
   const { user } = await requireSuperAdmin();
 
-  const [pendingTeachers, pendingAchievements, openReports] = await Promise.all([
-    prisma.teacherRegistration.count({ where: { status: "PENDING" } }),
-    prisma.achievement.count({ where: { verificationStatus: "PENDING" } }),
-    prisma.schoolReport.count({ where: { status: "OPEN" } }),
-  ]);
+  const [pendingTeachers, pendingAchievements, openReports, unreadNotifs] =
+    await Promise.all([
+      prisma.teacherRegistration.count({ where: { status: "PENDING" } }),
+      prisma.achievement.count({ where: { verificationStatus: "PENDING" } }),
+      prisma.schoolReport.count({ where: { status: "OPEN" } }),
+      prisma.notification.count({ where: { userId: user.id, isRead: false } }),
+    ]);
 
   const navItems: AmsNavItem[] = [
     { label: "Dashboard", href: "/admin/dashboard", icon: "dashboard" },
@@ -51,6 +53,12 @@ export default async function AdminLayout({
       icon: "logs",
       badgeCount: openReports,
     },
+    {
+      label: "Notifikasi",
+      href: "/admin/notifications",
+      icon: "notifications",
+      badgeCount: unreadNotifs,
+    },
     { label: "Pengaturan Sekolah", href: "/admin/settings", icon: "settings" },
   ];
 
@@ -60,6 +68,8 @@ export default async function AdminLayout({
       portalLabel="Super Admin Sekolah"
       homeHref="/admin/dashboard"
       profileHref="/admin/settings"
+      notificationsHref="/admin/notifications"
+      unreadCount={unreadNotifs}
       user={{
         name: user.name,
         email: user.email,

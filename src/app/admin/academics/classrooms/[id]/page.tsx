@@ -48,7 +48,10 @@ export default async function AdminClassroomDetailPage({
     }),
     prisma.student.findMany({
       where: {
-        classroomId: null,
+        OR: [
+          { classroomId: null },
+          { classroom: { academicYear: { isCurrent: false } } },
+        ],
         status: "ACTIVE",
         user: { deletedAt: null },
       },

@@ -11,7 +11,7 @@ export default async function TeacherProfilePage() {
     where: { id: teacher.id },
     include: {
       homeroomClasses: {
-        where: { isActive: true },
+        where: { isActive: true, academicYear: { isCurrent: true } },
         orderBy: { name: "asc" },
         select: {
           name: true,
@@ -19,7 +19,11 @@ export default async function TeacherProfilePage() {
         },
       },
       teacherAssignments: {
-        where: { isActive: true },
+        where: {
+          isActive: true,
+          academicYear: { isCurrent: true },
+          classroom: { isActive: true },
+        },
         include: {
           subject: { select: { name: true } },
           classroom: { select: { name: true } },

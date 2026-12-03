@@ -1,7 +1,8 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, useTransition } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { format } from "date-fns";
 import {
   Bell,
@@ -11,10 +12,14 @@ import {
   FileWarning,
   Megaphone,
   Star,
+  Trash2,
   Trophy,
 } from "lucide-react";
+import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { relativeTimeId } from "@/lib/relative-time";
+import { deleteNotificationAction } from "@/services/notification-actions";
+import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import type { FeedCategory, FeedItem } from "@/services/updates-feed";
 
 const CATEGORY_META: Record<
@@ -64,12 +69,21 @@ const ORDER: FeedCategory[] = [
 
 const PAGE = 5;
 
-function FeedRow({ item }: { item: FeedItem }) {
+function FeedRow({
+  item,
+  onRequestDelete,
+  disabled,
+}: {
+  item: FeedItem;
+  onRequestDelete?: (feedId: string, notifId: string) => void;
+  disabled?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const meta = CATEGORY_META[item.category];
   const Icon = meta.icon;
   const created = new Date(item.createdAt);
   const long = item.message.length > 110;
+  const isNotification = item.id.startsWith("n-");
 
   return (
     <li className="py-3 first:pt-0 last:pb-0">
@@ -135,6 +149,17 @@ function FeedRow({ item }: { item: FeedItem }) {
                 Buka
               </Link>
             ) : null}
+            {isNotification && onRequestDelete ? (
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => onRequestDelete(item.id, item.id.slice(2))}
+                className="inline-flex items-center gap-1 text-muted-foreground hover:text-destructive"
+              >
+                <Trash2 className="h-3 w-3" />
+                Hapus
+              </button>
+            ) : null}
           </div>
         </div>
       </div>
@@ -149,16 +174,49 @@ export function UpdatesFeed({
   items: FeedItem[];
   title?: string;
 }) {
+  const router = useRouter();
+  const [hiddenIds, setHiddenIds] = useState<Set<string>>(new Set());
   const [active, setActive] = useState<FeedCategory | "ALL">("ALL");
   const [shown, setShown] = useState(PAGE);
+  const [pendingDelete, setPendingDelete] = useState<{
+    feedId: string;
+    notifId: string;
+  } | null>(null);
+  const [isPending, startTransition] = useTransition();
+
+  const list = useMemo(
+    () => items.filter((i) => !hiddenIds.has(i.id)),
+    [items, hiddenIds]
+  );
 
   const counts = useMemo(() => {
     const m = new Map<FeedCategory, number>();
-    for (const i of items) m.set(i.category, (m.get(i.category) ?? 0) + 1);
+    for (const i of list) m.set(i.category, (m.get(i.category) ?? 0) + 1);
     return m;
-  }, [items]);
-  const newCount = items.filter((i) => i.isNew).length;
-  const visible = items.filter((i) => active === "ALL" || i.category === active);
+  }, [list]);
+  const newCount = list.filter((i) => i.isNew).length;
+  const visible = list.filter((i) => active === "ALL" || i.category === active);
+
+  function handleDeleteNotification() {
+    if (!pendingDelete) return;
+    const target = pendingDelete;
+    setHiddenIds((prev) => new Set(prev).add(target.feedId));
+    setPendingDelete(null);
+    startTransition(async () => {
+      const res = await deleteNotificationAction(target.notifId);
+      if (!res.success) {
+        setHiddenIds((prev) => {
+          const next = new Set(prev);
+          next.delete(target.feedId);
+          return next;
+        });
+        toast.error(res.error ?? "Gagal menghapus notifikasi");
+        return;
+      }
+      toast.success("Notifikasi dihapus");
+      router.refresh();
+    });
+  }
 
   return (
     <section className="rounded-2xl border border-border bg-card p-4 sm:p-5">
@@ -176,7 +234,7 @@ export function UpdatesFeed({
 
       <div className="-mx-1 mt-3 flex gap-2 overflow-x-auto px-1 pb-1">
         {(["ALL", ...ORDER] as const).map((key) => {
-          const count = key === "ALL" ? items.length : (counts.get(key) ?? 0);
+          const count = key === "ALL" ? list.length : (counts.get(key) ?? 0);
           if (key !== "ALL" && count === 0) return null;
           const isActive = active === key;
           return (
@@ -209,7 +267,14 @@ export function UpdatesFeed({
         <>
           <ul className="mt-4 divide-y divide-border">
             {visible.slice(0, shown).map((item) => (
-              <FeedRow key={item.id} item={item} />
+              <FeedRow
+                key={item.id}
+                item={item}
+                disabled={isPending}
+                onRequestDelete={(feedId, notifId) =>
+                  setPendingDelete({ feedId, notifId })
+                }
+              />
             ))}
           </ul>
           {visible.length > shown ? (
@@ -224,6 +289,15 @@ export function UpdatesFeed({
           ) : null}
         </>
       )}
+
+      <ConfirmDialog
+        open={Boolean(pendingDelete)}
+        onOpenChange={(o) => !o && setPendingDelete(null)}
+        title="Apakah kamu yakin ingin menghapus notifikasi ini?"
+        description="Notifikasi akan dihapus secara permanen."
+        confirmLabel="Ya, Hapus"
+        onConfirm={handleDeleteNotification}
+      />
     </section>
   );
 }

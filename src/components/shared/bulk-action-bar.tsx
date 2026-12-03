@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { X } from "lucide-react";
 import {
   AlertDialog,
@@ -88,14 +88,16 @@ export function BulkDeleteDialog({
   const [typed, setTyped] = useState("");
   const needsTyping = count >= typeToConfirmFrom;
 
-  useEffect(() => {
-    if (!open) setTyped("");
-  }, [open]);
-
   const blocked = needsTyping && typed.trim().toUpperCase() !== "HAPUS";
 
   return (
-    <AlertDialog open={open} onOpenChange={onOpenChange}>
+    <AlertDialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) setTyped("");
+        onOpenChange(nextOpen);
+      }}
+    >
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>

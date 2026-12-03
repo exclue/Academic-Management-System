@@ -11,7 +11,12 @@ export default async function TeacherGradebookPage() {
   const [teacherAssignments, semesters, assignments, setting] =
     await Promise.all([
       prisma.teacherAssignment.findMany({
-        where: { teacherId: teacher.id, isActive: true },
+        where: {
+          teacherId: teacher.id,
+          isActive: true,
+          academicYear: { isCurrent: true },
+          classroom: { isActive: true },
+        },
         include: {
           subject: { select: { id: true, name: true } },
           classroom: {

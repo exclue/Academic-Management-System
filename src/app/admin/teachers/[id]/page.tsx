@@ -21,6 +21,7 @@ export default async function AdminTeacherDetailPage({
       include: {
         user: { select: { name: true, email: true } },
         homeroomClasses: {
+          where: { isActive: true, academicYear: { isCurrent: true } },
           orderBy: { name: "asc" },
           select: {
             id: true,
@@ -29,6 +30,11 @@ export default async function AdminTeacherDetailPage({
           },
         },
         teacherAssignments: {
+          where: {
+            isActive: true,
+            academicYear: { isCurrent: true },
+            classroom: { isActive: true },
+          },
           orderBy: [
             { subject: { name: "asc" } },
             { classroom: { name: "asc" } },

@@ -3,10 +3,13 @@
 import { useMemo, useState, useTransition } from "react";
 import { format } from "date-fns";
 import {
+  AlertTriangle,
   ArrowRight,
   CalendarPlus,
   CheckCircle2,
+  Clock,
   GraduationCap,
+  Lock,
   Search,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -14,6 +17,7 @@ import {
   setActiveSemesterAction,
   startNewAcademicYearAction,
 } from "@/services/admin-actions";
+import { validateAcademicYearTimeWindow } from "@/lib/academic-calendar";
 import {
   buildRolloverPlan,
   type GradeInfo,
@@ -34,7 +38,14 @@ interface AcademicYearRow {
   endDate: string;
   isCurrent: boolean;
   promotionApplied: boolean;
-  semesters: { id: string; name: string; number: number; isCurrent: boolean }[];
+  semesters: {
+    id: string;
+    name: string;
+    number: number;
+    isCurrent: boolean;
+    startDate: string;
+    lockReason: string | null;
+  }[];
 }
 
 export interface RolloverStudent {
@@ -46,6 +57,11 @@ export interface RolloverStudent {
 }
 
 interface AcademicYearsManagerProps {
+  realTimeInfo: {
+    nowIso: string;
+    academicYearName: string;
+    semesterLabel: "Ganjil" | "Genap";
+  };
   years: AcademicYearRow[];
   grades: GradeInfo[];
   sourceClasses: RolloverSourceClass[];
@@ -54,6 +70,7 @@ interface AcademicYearsManagerProps {
 }
 
 export function AcademicYearsManager({
+  realTimeInfo,
   years,
   grades,
   sourceClasses,
@@ -154,17 +171,42 @@ export function AcademicYearsManager({
     });
   }
 
+  const timeWindow = useMemo(() => {
+    if (!form.name.trim() || !form.startDate || !form.endDate) {
+      return { valid: false as const, error: "Lengkapi nama dan rentang tanggal tahun ajaran." };
+    }
+    return validateAcademicYearTimeWindow(
+      {
+        name: form.name,
+        startDate: new Date(form.startDate),
+        endDate: new Date(form.endDate),
+      },
+      new Date(realTimeInfo.nowIso)
+    );
+  }, [form.name, form.startDate, form.endDate, realTimeInfo.nowIso]);
+
   const canStart =
-    included.size > 0 && form.name.trim() && form.startDate && form.endDate;
+    included.size > 0 &&
+    Boolean(form.name.trim() && form.startDate && form.endDate) &&
+    timeWindow.valid;
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">Tahun Ajaran</h1>
-        <p className="text-sm text-muted-foreground">
-          Mulai tahun ajaran baru sekali klik. Kelas naik utuh, tidak perlu
-          input siswa satu per satu.
-        </p>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">Tahun Ajaran</h1>
+          <p className="text-sm text-muted-foreground">
+            Mulai tahun ajaran baru sekali klik. Semua kelas aktif (termasuk
+            kelas kosong) otomatis ikut dipertahankan sesuai kalender berjalan.
+          </p>
+        </div>
+        <div className="inline-flex items-center gap-2 rounded-xl border border-border bg-card px-3 py-2 text-xs text-muted-foreground">
+          <Clock className="h-3.5 w-3.5 text-primary" />
+          <span>
+            Waktu Nyata: {format(new Date(realTimeInfo.nowIso), "dd MMM yyyy")}{" "}
+            · Periode {realTimeInfo.academicYearName} ({realTimeInfo.semesterLabel})
+          </span>
+        </div>
       </div>
 
       {/* Mulai tahun ajaran baru */}
@@ -374,6 +416,13 @@ export function AcademicYearsManager({
           ) : null}
         </div>
 
+        {!timeWindow.valid ? (
+          <div className="flex items-start gap-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-800 dark:text-amber-200">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{timeWindow.error}</span>
+          </div>
+        ) : null}
+
         {/* Ringkasan + aksi */}
         <div className="flex flex-col gap-3 rounded-xl bg-muted/50 p-3 sm:flex-row sm:items-center sm:justify-between">
           <p className="text-sm">
@@ -426,27 +475,33 @@ export function AcademicYearsManager({
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
-                {y.semesters.map((sem) => (
-                  <Button
-                    key={sem.id}
-                    size="sm"
-                    className="h-10 sm:h-8"
-                    variant={sem.isCurrent ? "default" : "outline"}
-                    disabled={isPending || sem.isCurrent}
-                    onClick={() =>
-                      setConfirmSemester({
-                        id: sem.id,
-                        name: sem.name,
-                        yearName: y.name,
-                      })
-                    }
-                  >
-                    {sem.isCurrent ? (
-                      <CheckCircle2 className="mr-1 h-3.5 w-3.5" />
-                    ) : null}
-                    Semester {sem.name}
-                  </Button>
-                ))}
+                {y.semesters.map((sem) => {
+                  const locked = Boolean(sem.lockReason) && !sem.isCurrent;
+                  return (
+                    <Button
+                      key={sem.id}
+                      size="sm"
+                      title={locked ? (sem.lockReason ?? undefined) : undefined}
+                      className="h-10 sm:h-8"
+                      variant={sem.isCurrent ? "default" : "outline"}
+                      disabled={isPending || sem.isCurrent || locked}
+                      onClick={() =>
+                        setConfirmSemester({
+                          id: sem.id,
+                          name: sem.name,
+                          yearName: y.name,
+                        })
+                      }
+                    >
+                      {sem.isCurrent ? (
+                        <CheckCircle2 className="mr-1 h-3.5 w-3.5" />
+                      ) : locked ? (
+                        <Lock className="mr-1 h-3.5 w-3.5 text-muted-foreground" />
+                      ) : null}
+                      Semester {sem.name}
+                    </Button>
+                  );
+                })}
               </div>
             </div>
           ))
@@ -475,7 +530,12 @@ export function AcademicYearsManager({
         onConfirm={() => {
           if (!confirmSemester) return;
           startTransition(async () => {
-            await setActiveSemesterAction(confirmSemester.id);
+            const res = await setActiveSemesterAction(confirmSemester.id);
+            if (!res.success) {
+              toast.error(res.error ?? "Gagal mengaktifkan semester");
+              setConfirmSemester(null);
+              return;
+            }
             toast.success(
               `Semester ${confirmSemester.name} (${confirmSemester.yearName}) diaktifkan`
             );

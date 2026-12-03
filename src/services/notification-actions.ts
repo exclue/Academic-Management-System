@@ -11,8 +11,16 @@ interface ActionResult {
 }
 
 function revalidateNotificationPages() {
-  revalidatePath("/student/notifications");
-  revalidatePath("/teacher/notifications");
+  for (const path of [
+    "/student/notifications",
+    "/student/dashboard",
+    "/teacher/notifications",
+    "/teacher/dashboard",
+    "/admin/notifications",
+    "/admin/dashboard",
+  ]) {
+    revalidatePath(path);
+  }
 }
 
 /** Hapus satu notifikasi milik user yang sedang login. */

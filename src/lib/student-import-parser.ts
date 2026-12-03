@@ -123,7 +123,7 @@ export function parseStudentLine(
   });
 
   // bersihkan nama
-  let tokens = working
+  const tokens = working
     .replace(/[’`´]/g, "'")
     .replace(/[^\p{L}\s.'-]/gu, " ")
     .replace(/\s+/g, " ")
