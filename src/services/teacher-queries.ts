@@ -341,3 +341,84 @@ export async function getTeacherAnalyticsData(teacherId: string) {
     insights,
   };
 }
+
+export interface TeacherAssignmentOverview {
+  id: string;
+  title: string;
+  subjectName: string;
+  assignmentType: string;
+  status: string;
+  maxScore: number;
+  createdAt: string;
+  dueDate: string;
+  semesterLabel: string;
+  classes: {
+    classroomId: string;
+    classroomName: string;
+    totalStudents: number;
+    submitted: number; // sudah mengumpulkan (termasuk yang sudah dinilai)
+    graded: number;
+    pending: number; // sudah mengumpulkan tapi belum dinilai
+  }[];
+}
+
+/**
+ * Ringkasan semua tugas milik guru beserta progres pengumpulan & penilaian
+ * per kelas. Dipakai halaman "Tugas & Materi" dan "Penilaian & Grading".
+ */
+export async function getTeacherAssignmentOverview(
+  teacherId: string
+): Promise<TeacherAssignmentOverview[]> {
+  const assignments = await prisma.assignment.findMany({
+    where: { teacherId },
+    orderBy: { createdAt: "desc" },
+    include: {
+      subject: { select: { name: true } },
+      semester: {
+        select: { name: true, academicYear: { select: { name: true } } },
+      },
+      classes: {
+        include: {
+          classroom: {
+            select: {
+              id: true,
+              name: true,
+              _count: { select: { students: { where: { status: "ACTIVE" } } } },
+            },
+          },
+        },
+      },
+      submissions: {
+        where: { status: { in: ["SUBMITTED", "LATE_SUBMITTED", "GRADED", "REVISION_REQUESTED"] } },
+        select: { classroomId: true, status: true },
+      },
+    },
+  });
+
+  return assignments.map((a) => ({
+    id: a.id,
+    title: a.title,
+    subjectName: a.subject.name,
+    assignmentType: a.assignmentType,
+    status: a.status,
+    maxScore: a.maxScore,
+    createdAt: a.createdAt.toISOString(),
+    dueDate: a.dueDate.toISOString(),
+    semesterLabel: `${a.semester.academicYear.name} Sem ${a.semester.name}`,
+    classes: a.classes.map((c) => {
+      const subs = a.submissions.filter((s) => s.classroomId === c.classroomId);
+      const graded = subs.filter((s) => s.status === "GRADED").length;
+      const pending = subs.filter(
+        (s) => s.status === "SUBMITTED" || s.status === "LATE_SUBMITTED"
+      ).length;
+      return {
+        classroomId: c.classroomId,
+        classroomName: c.classroom.name,
+        totalStudents: c.classroom._count.students,
+        submitted: subs.length,
+        graded,
+        pending,
+      };
+    }),
+  }));
+}

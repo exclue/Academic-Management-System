@@ -54,6 +54,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { SearchableBlock } from "@/components/shared/searchable-block";
 
 interface ClassroomStudentRow {
   id: string;
@@ -295,6 +296,7 @@ export function ClassroomStudentsManager({
       ) : null}
 
       {/* Roster Table (A-Z) */}
+      <SearchableBlock placeholder="Cari nama, NIS, atau email siswa...">
       <div className="rounded-xl border border-border bg-card overflow-x-auto">
         <div className="border-b border-border px-4 py-3 flex items-center justify-between">
           <div>
@@ -340,7 +342,7 @@ export function ClassroomStudentsManager({
               </TableRow>
             ) : (
               students.map((s, idx) => (
-                <TableRow key={s.id}>
+                <TableRow key={s.id} data-search={`${s.name} ${s.nis} ${s.email}`}>
                   <TableCell>
                     <Checkbox
                       aria-label={`Pilih ${s.name}`}
@@ -395,6 +397,7 @@ export function ClassroomStudentsManager({
           </TableBody>
         </Table>
       </div>
+          </SearchableBlock>
 
       <BulkActionBar
         count={selectedIds.size}

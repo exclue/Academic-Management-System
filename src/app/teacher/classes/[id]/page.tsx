@@ -6,6 +6,7 @@ import { prisma } from "@/lib/db";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { StatusBadge } from "@/components/shared/status-badge";
+import { SearchableBlock } from "@/components/shared/searchable-block";
 
 export default async function TeacherClassDetailPage({
   params,
@@ -77,6 +78,7 @@ export default async function TeacherClassDetailPage({
         </p>
       </div>
 
+      <SearchableBlock placeholder="Cari nama atau NIS siswa...">
       <div className="divide-y divide-border rounded-xl border border-border bg-card">
         {sortedStudents.length === 0 ? (
           <p className="p-6 text-center text-sm text-muted-foreground">
@@ -84,7 +86,11 @@ export default async function TeacherClassDetailPage({
           </p>
         ) : (
           sortedStudents.map((st, idx) => (
-            <div key={st.id} className="p-4 space-y-2">
+            <div
+              key={st.id}
+              data-search={`${st.user.name} ${st.nis} ${st.user.email}`}
+              className="p-4 space-y-2"
+            >
               <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex items-start gap-3">
                   <span className="mt-0.5 inline-flex h-6 w-7 shrink-0 items-center justify-center rounded bg-muted font-mono text-xs font-semibold text-muted-foreground">
@@ -123,6 +129,7 @@ export default async function TeacherClassDetailPage({
           ))
         )}
       </div>
+      </SearchableBlock>
     </div>
   );
 }

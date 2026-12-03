@@ -24,6 +24,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
+import { SearchableBlock } from "@/components/shared/searchable-block";
 
 export interface StudentSubjectBook {
   subjectId: string;
@@ -192,7 +193,7 @@ export function StudentGradesBook({
                         </TableRow>
                       ) : (
                         list.map((g) => (
-                          <TableRow key={g.id}>
+                          <TableRow key={g.id} data-search={`${g.assignmentTitle} ${subj.subjectName ?? ""}`}>
                             <TableCell className="font-medium">
                               {g.assignmentTitle}
                             </TableCell>

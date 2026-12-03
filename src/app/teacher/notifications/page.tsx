@@ -1,11 +1,6 @@
-import Link from "next/link";
-import { format } from "date-fns";
-import { Bell } from "lucide-react";
 import { requireTeacher } from "@/lib/session";
 import { prisma } from "@/lib/db";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { EmptyState } from "@/components/shared/empty-state";
+import { NotificationList } from "@/components/shared/notification-list";
 
 export default async function TeacherNotificationsPage() {
   const { user } = await requireTeacher();
@@ -32,38 +27,17 @@ export default async function TeacherNotificationsPage() {
         </p>
       </div>
 
-      {notifications.length === 0 ? (
-        <EmptyState
-          icon={Bell}
-          title="Belum ada notifikasi"
-          description="Pemberitahuan penting untuk Anda akan tampil di halaman ini."
-        />
-      ) : (
-        <div className="divide-y divide-border rounded-xl border border-border bg-card">
-          {notifications.map((n) => (
-            <div
-              key={n.id}
-              className="flex items-center justify-between gap-4 p-4"
-            >
-              <div>
-                <div className="flex items-center gap-2">
-                  <Badge variant="outline">{n.type}</Badge>
-                  <span className="font-medium text-sm">{n.title}</span>
-                </div>
-                <p className="mt-1 text-sm text-muted-foreground">{n.message}</p>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  {format(n.createdAt, "dd MMM yyyy, HH:mm")}
-                </p>
-              </div>
-              {n.link ? (
-                <Button asChild size="sm" variant="outline">
-                  <Link href={n.link}>Buka</Link>
-                </Button>
-              ) : null}
-            </div>
-          ))}
-        </div>
-      )}
+      <NotificationList
+        emptyDescription="Pemberitahuan penting untuk Anda akan tampil di halaman ini."
+        items={notifications.map((n) => ({
+          id: n.id,
+          type: n.type,
+          title: n.title,
+          message: n.message,
+          link: n.link,
+          createdAt: n.createdAt.toISOString(),
+        }))}
+      />
     </div>
   );
 }

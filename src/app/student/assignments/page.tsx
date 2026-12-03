@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { EmptyState } from "@/components/shared/empty-state";
+import { SearchableBlock } from "@/components/shared/searchable-block";
 
 export default async function StudentAssignmentsPage() {
   const { student } = await requireStudent();
@@ -33,10 +34,12 @@ export default async function StudentAssignmentsPage() {
           description="Tugas yang diterbitkan oleh guru untuk kelas Anda akan tampil di sini."
         />
       ) : (
+        <SearchableBlock placeholder="Cari tugas atau mata pelajaran...">
         <div className="grid gap-4 md:grid-cols-2">
           {assignments.map((a) => (
             <div
               key={a.id}
+              data-search={`${a.title} ${a.subject.name}`}
               className="flex flex-col justify-between rounded-xl border border-border bg-card p-5"
             >
               <div>
@@ -82,6 +85,7 @@ export default async function StudentAssignmentsPage() {
             </div>
           ))}
         </div>
+        </SearchableBlock>
       )}
     </div>
   );

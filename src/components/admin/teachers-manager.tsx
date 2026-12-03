@@ -48,6 +48,7 @@ import {
 } from "@/components/shared/bulk-action-bar";
 import { Checkbox } from "@/components/ui/checkbox";
 import { HomeroomBadge } from "@/components/shared/homeroom-badge";
+import { SearchableBlock } from "@/components/shared/searchable-block";
 
 export interface TeacherRegistrationRow {
   id: string;
@@ -268,6 +269,7 @@ export function TeachersManager({
         </TabsContent>
 
         <TabsContent value="active" className="mt-4">
+          <SearchableBlock placeholder="Cari nama, email, atau NIP guru...">
           <div className="rounded-xl border border-border bg-card overflow-x-auto">
             <Table>
               <TableHeader>
@@ -293,7 +295,7 @@ export function TeachersManager({
               </TableHeader>
               <TableBody>
                 {teachers.map((t) => (
-                  <TableRow key={t.id}>
+                  <TableRow key={t.id} data-search={`${t.name} ${t.email} ${t.nip ?? ""}`}>
                     <TableCell>
                       <Checkbox
                         aria-label={`Pilih ${t.name}`}
@@ -389,6 +391,7 @@ export function TeachersManager({
               </TableBody>
             </Table>
           </div>
+          </SearchableBlock>
 
           <BulkActionBar
             count={selectedIds.size}

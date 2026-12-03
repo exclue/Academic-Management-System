@@ -3,11 +3,16 @@
 import { useMemo, useState, useTransition } from "react";
 import {
   DndContext,
+  DragOverlay,
+  MouseSensor,
+  TouchSensor,
   useDraggable,
   useDroppable,
+  useSensor,
+  useSensors,
   type DragEndEvent,
+  type DragStartEvent,
 } from "@dnd-kit/core";
-import { CSS } from "@dnd-kit/utilities";
 import { format } from "date-fns";
 import {
   AlertTriangle,
@@ -15,11 +20,14 @@ import {
   CalendarDays,
   GripVertical,
   History,
+  ListPlus,
   Plus,
+  Search,
   Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
+  bulkSaveRoomSchedulesAction,
   cancelRoomScheduleAction,
   saveRoomScheduleAction,
 } from "@/services/admin-actions";
@@ -118,24 +126,30 @@ const TIME_SLOTS = [
 
 function DraggableClassroom({
   classroom,
+  armed,
+  onToggleArm,
 }: {
   classroom: { id: string; name: string };
+  armed: boolean;
+  onToggleArm: () => void;
 }) {
-  const { attributes, listeners, setNodeRef, transform, isDragging } =
-    useDraggable({
-      id: `classroom:${classroom.id}`,
-      data: { kind: "classroom", classroom },
-    });
+  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
+    id: `classroom:${classroom.id}`,
+    data: { kind: "classroom", classroom },
+  });
 
   return (
     <div
       ref={setNodeRef}
-      style={{ transform: CSS.Translate.toString(transform) }}
       {...listeners}
       {...attributes}
-      className={`flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs font-medium cursor-grab active:cursor-grabbing transition-shadow ${
-        isDragging ? "opacity-60 shadow-md ring-2 ring-primary" : "hover:border-primary/50"
-      }`}
+      onClick={onToggleArm}
+      style={{ touchAction: "none" }}
+      className={`flex select-none items-center gap-2 rounded-lg border bg-card px-3 py-2 text-xs font-medium cursor-grab active:cursor-grabbing transition-shadow ${
+        armed
+          ? "border-primary bg-accent ring-2 ring-primary/40"
+          : "border-border"
+      } ${isDragging ? "opacity-40" : "hover:border-primary/50"}`}
     >
       <GripVertical className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
       <span className="truncate">{classroom.name}</span>
@@ -150,18 +164,16 @@ function DraggableScheduleBlock({
   item: ScheduleBoardItem;
   onClick: () => void;
 }) {
-  const { attributes, listeners, setNodeRef, transform, isDragging } =
-    useDraggable({
-      id: `schedule:${item.id}`,
-      data: { kind: "schedule", item },
-    });
+  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
+    id: `schedule:${item.id}`,
+    data: { kind: "schedule", item },
+  });
 
   return (
     <div
       ref={setNodeRef}
-      style={{ transform: CSS.Translate.toString(transform) }}
       className={`rounded-lg border border-primary/30 bg-accent p-2 text-xs transition-shadow ${
-        isDragging ? "opacity-50 ring-2 ring-primary" : ""
+        isDragging ? "opacity-40" : ""
       }`}
     >
       <div className="flex items-center justify-between gap-1">
@@ -169,7 +181,8 @@ function DraggableScheduleBlock({
           type="button"
           {...listeners}
           {...attributes}
-          className="cursor-grab active:cursor-grabbing text-muted-foreground hover:text-foreground"
+          style={{ touchAction: "none" }}
+          className="-m-1 cursor-grab p-1 text-muted-foreground hover:text-foreground active:cursor-grabbing"
           title="Seret untuk memindahkan jadwal"
         >
           <GripVertical className="h-3.5 w-3.5" />
@@ -196,12 +209,14 @@ function DroppableCell({
   roomId,
   slotId,
   disabled,
+  armed,
   children,
   onQuickAdd,
 }: {
   roomId: string;
   slotId: string;
   disabled: boolean;
+  armed: boolean;
   children: React.ReactNode;
   onQuickAdd: () => void;
 }) {
@@ -229,10 +244,253 @@ function DroppableCell({
           className="flex h-full min-h-[60px] w-full items-center justify-center rounded text-[11px] text-muted-foreground/70 hover:bg-secondary/70 hover:text-foreground transition-colors"
         >
           <Plus className="mr-1 h-3 w-3" />
-          Slot Kosong
+          {armed ? "Taruh di sini" : "Slot Kosong"}
         </button>
       ) : null}
     </div>
+  );
+}
+
+
+function BulkScheduleDialog({
+  open,
+  onOpenChange,
+  semesterId,
+  rooms,
+  classrooms,
+  subjects,
+  teachings,
+  schedules,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  semesterId: string;
+  rooms: ScheduleBoardRoom[];
+  classrooms: { id: string; name: string }[];
+  subjects: { id: string; name: string }[];
+  teachings: { classroomId: string; subjectId: string; teacherId: string }[];
+  schedules: ScheduleBoardItem[];
+}) {
+  const [isPending, startTransition] = useTransition();
+  const [classroomId, setClassroomId] = useState(classrooms[0]?.id ?? "");
+  const [roomId, setRoomId] = useState(rooms[0]?.id ?? "");
+  const [grid, setGrid] = useState<Record<string, string>>({});
+  const [skipped, setSkipped] = useState<string[]>([]);
+
+  const classSubjects = useMemo(() => {
+    const ids = new Set(
+      teachings.filter((t) => t.classroomId === classroomId).map((t) => t.subjectId)
+    );
+    const matched = subjects.filter((x) => ids.has(x.id));
+    return matched.length > 0 ? matched : subjects;
+  }, [teachings, subjects, classroomId]);
+
+  // Jadwal aktif kelas ini (sudah terisi, tidak bisa ditimpa dari sini)
+  const existing = useMemo(() => {
+    const map = new Map<string, ScheduleBoardItem>();
+    for (const sc of schedules) {
+      if (sc.status !== "ACTIVE" || sc.classroomId !== classroomId) continue;
+      for (const slot of TIME_SLOTS) {
+        if (sc.startMinutes < slot.endMin && sc.endMinutes > slot.startMin) {
+          map.set(`${sc.dayOfWeek}|${slot.id}`, sc);
+        }
+      }
+    }
+    return map;
+  }, [schedules, classroomId]);
+
+  const filled = Object.entries(grid).filter(([k, v]) => v && !existing.has(k));
+
+  function setCell(key: string, value: string) {
+    setGrid((g) => ({ ...g, [key]: value }));
+  }
+
+  function copyMondayToWeekdays() {
+    setGrid((g) => {
+      const next = { ...g };
+      for (const slot of TIME_SLOTS) {
+        const v = g[`1|${slot.id}`];
+        if (!v) continue;
+        for (let d = 2; d <= 5; d++) {
+          if (!existing.has(`${d}|${slot.id}`)) next[`${d}|${slot.id}`] = v;
+        }
+      }
+      return next;
+    });
+  }
+
+  function handleSubmit() {
+    const items = filled.map(([key, subjectId]) => {
+      const [day, slotId] = key.split("|");
+      const slot = TIME_SLOTS.find((t) => t.id === slotId)!;
+      return {
+        dayOfWeek: Number(day),
+        startTime: slot.start,
+        endTime: slot.end,
+        subjectId: String(subjectId),
+      };
+    });
+    setSkipped([]);
+    startTransition(async () => {
+      const res = await bulkSaveRoomSchedulesAction({
+        semesterId,
+        classroomId,
+        roomId,
+        items,
+      });
+      if (!res.success || !res.data) {
+        toast.error(res.error ?? "Gagal menyimpan jadwal massal");
+        return;
+      }
+      toast.success(`${res.data.created} jadwal berhasil disimpan`);
+      if (res.data.skipped.length > 0) {
+        setSkipped(res.data.skipped);
+        toast.warning(`${res.data.skipped.length} slot dilewati karena bentrok`);
+        return;
+      }
+      setGrid({});
+      onOpenChange(false);
+    });
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-5xl">
+        <DialogHeader>
+          <DialogTitle>Isi Jadwal Mapel Massal</DialogTitle>
+          <DialogDescription>
+            Pilih kelas dan ruangan, lalu pilih mapel untuk setiap hari dan jam.
+            Guru terisi otomatis dari penugasan guru. Semua disimpan sekali
+            klik.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="grid gap-3 sm:grid-cols-3">
+          <div className="space-y-1">
+            <Label>Kelas</Label>
+            <Select
+              value={classroomId}
+              onValueChange={(v) => {
+                setClassroomId(v);
+                setGrid({});
+                setSkipped([]);
+              }}
+            >
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {classrooms.map((c) => (
+                  <SelectItem key={c.id} value={c.id}>
+                    {c.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1">
+            <Label>Ruangan</Label>
+            <Select value={roomId} onValueChange={setRoomId}>
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {rooms
+                  .filter((r) => r.status === "AVAILABLE")
+                  .map((r) => (
+                    <SelectItem key={r.id} value={r.id}>
+                      {r.name}
+                    </SelectItem>
+                  ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="flex items-end gap-2">
+            <Button type="button" variant="outline" size="sm" onClick={copyMondayToWeekdays}>
+              Salin Senin ke Selasa–Jumat
+            </Button>
+            <Button type="button" variant="ghost" size="sm" onClick={() => setGrid({})}>
+              Kosongkan
+            </Button>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto rounded-lg border border-border">
+          <table className="w-full min-w-[720px] text-xs">
+            <thead>
+              <tr className="bg-secondary/50">
+                <th className="p-2 text-left font-semibold">Jam</th>
+                {DAYS.map((d) => (
+                  <th key={d.value} className="p-2 text-left font-semibold">
+                    {d.label}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {TIME_SLOTS.map((slot) => (
+                <tr key={slot.id} className="border-t border-border">
+                  <td className="whitespace-nowrap p-2 font-mono text-muted-foreground">
+                    {slot.start}–{slot.end}
+                  </td>
+                  {DAYS.map((d) => {
+                    const key = `${d.value}|${slot.id}`;
+                    const taken = existing.get(key);
+                    return (
+                      <td key={key} className="p-1">
+                        {taken ? (
+                          <div className="rounded-md bg-secondary/60 px-2 py-1.5 text-[11px] text-muted-foreground">
+                            {taken.subjectName ?? taken.title ?? "Terjadwal"}
+                            <span className="block">{taken.roomName}</span>
+                          </div>
+                        ) : (
+                          <select
+                            value={grid[key] ?? ""}
+                            onChange={(e) => setCell(key, e.target.value)}
+                            className="h-9 w-full rounded-md border border-input bg-background px-1.5 text-xs"
+                          >
+                            <option value="">—</option>
+                            {classSubjects.map((sub) => (
+                              <option key={sub.id} value={sub.id}>
+                                {sub.name}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        {skipped.length > 0 ? (
+          <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive">
+            <p className="mb-1 font-semibold">Slot yang dilewati:</p>
+            <ul className="list-inside list-disc space-y-0.5">
+              {skipped.map((m) => (
+                <li key={m}>{m}</li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            Tutup
+          </Button>
+          <Button
+            type="button"
+            onClick={handleSubmit}
+            disabled={isPending || filled.length === 0 || !roomId}
+          >
+            {isPending ? "Menyimpan..." : `Simpan ${filled.length} Jadwal`}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -248,6 +506,22 @@ export function RoomSchedulingBoard({
 }: RoomSchedulingBoardProps) {
   const [isPending, startTransition] = useTransition();
   const [selectedDay, setSelectedDay] = useState<number>(1);
+  const [armedClassroom, setArmedClassroom] = useState<{
+    id: string;
+    name: string;
+  } | null>(null);
+  const [dragLabel, setDragLabel] = useState<string | null>(null);
+  const [weeklySearch, setWeeklySearch] = useState("");
+  const [bulkOpen, setBulkOpen] = useState(false);
+
+  // Mouse: geser 6px baru mulai drag. Touch: tahan 180ms baru drag, supaya
+  // scroll layar di HP tidak terganggu dan item tidak "terlepas sendiri".
+  const sensors = useSensors(
+    useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(TouchSensor, {
+      activationConstraint: { delay: 180, tolerance: 8 },
+    })
+  );
   const [floorFilter, setFloorFilter] = useState("ALL");
   const [conflictBanner, setConflictBanner] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
@@ -371,7 +645,59 @@ export function RoomSchedulingBoard({
     setModalOpen(true);
   }
 
+  function handleDragStart(event: DragStartEvent) {
+    const data = event.active.data.current as
+      | { kind: "classroom"; classroom: { name: string } }
+      | { kind: "schedule"; item: ScheduleBoardItem }
+      | undefined;
+    setDragLabel(
+      data?.kind === "classroom"
+        ? data.classroom.name
+        : data?.kind === "schedule"
+          ? data.item.classroomName
+          : null
+    );
+  }
+
+  function placeClassroom(
+    classroom: { id: string; name: string },
+    roomId: string,
+    slot: (typeof TIME_SLOTS)[number]
+  ) {
+    setConflictBanner(null);
+    startTransition(async () => {
+      const res = await saveRoomScheduleAction({
+        roomId,
+        classroomId: classroom.id,
+        semesterId,
+        scheduleDate: format(new Date(), "yyyy-MM-dd"),
+        dayOfWeek: selectedDay,
+        startTime: slot.start,
+        endTime: slot.end,
+        isRecurring: true,
+        scheduleType: "CLASS",
+      });
+      if (!res.success) {
+        setConflictBanner(res.error ?? "Konflik penjadwalan");
+        toast.error(res.error ?? "Gagal menjadwalkan kelas");
+        return;
+      }
+      toast.success(
+        `${classroom.name} dijadwalkan di slot ${slot.start}–${slot.end}`
+      );
+    });
+  }
+
+  function handleQuickAdd(roomId: string, slot: (typeof TIME_SLOTS)[number]) {
+    if (armedClassroom) {
+      placeClassroom(armedClassroom, roomId, slot);
+      return;
+    }
+    openNewModal(roomId, slot.start, slot.end);
+  }
+
   function handleDragEnd(event: DragEndEvent) {
+    setDragLabel(null);
     const { active, over } = event;
     if (!over) return;
 
@@ -392,28 +718,7 @@ export function RoomSchedulingBoard({
     setConflictBanner(null);
 
     if (activeData.kind === "classroom") {
-      startTransition(async () => {
-        const res = await saveRoomScheduleAction({
-          roomId: targetRoomId,
-          classroomId: activeData.classroom.id,
-          semesterId,
-          scheduleDate: format(new Date(), "yyyy-MM-dd"),
-          dayOfWeek: selectedDay,
-          startTime: slot.start,
-          endTime: slot.end,
-          isRecurring: true,
-          scheduleType: "CLASS",
-        });
-
-        if (!res.success) {
-          setConflictBanner(res.error ?? "Konflik penjadwalan");
-          toast.error(res.error ?? "Gagal menjadwalkan kelas");
-          return;
-        }
-        toast.success(
-          `${activeData.classroom.name} dijadwalkan di slot ${slot.start}–${slot.end}`
-        );
-      });
+      placeClassroom(activeData.classroom, targetRoomId, slot);
     } else if (activeData.kind === "schedule") {
       const existing = activeData.item;
       startTransition(async () => {
@@ -498,14 +803,20 @@ export function RoomSchedulingBoard({
             Sistem otomatis memblokir bentrok ruangan maupun kelas.
           </p>
         </div>
-        <Button
-          onClick={() =>
-            openNewModal(rooms[0]?.id ?? "", "07:00", "08:30")
-          }
-        >
-          <Plus className="mr-1.5 h-4 w-4" />
-          Buat Jadwal Manual
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" onClick={() => setBulkOpen(true)}>
+            <ListPlus className="mr-1.5 h-4 w-4" />
+            Isi Jadwal Mapel Massal
+          </Button>
+          <Button
+            onClick={() =>
+              openNewModal(rooms[0]?.id ?? "", "07:00", "08:30")
+            }
+          >
+            <Plus className="mr-1.5 h-4 w-4" />
+            Buat Jadwal Manual
+          </Button>
+        </div>
       </div>
 
       {conflictBanner ? (
@@ -561,16 +872,39 @@ export function RoomSchedulingBoard({
             </Select>
           </div>
 
-          <DndContext onDragEnd={handleDragEnd}>
+          <DndContext
+            sensors={sensors}
+            onDragStart={handleDragStart}
+            onDragEnd={handleDragEnd}
+            onDragCancel={() => setDragLabel(null)}
+          >
             <div className="grid gap-4 lg:grid-cols-5 items-start">
               {/* Classroom Palette — sticky when scrolling rooms */}
               <div className="rounded-xl border border-border bg-card p-3 space-y-2.5 lg:col-span-1 lg:sticky lg:top-20 lg:self-start">
                 <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                   Seret Kelas ke Ruangan
                 </p>
-                <div className="grid grid-cols-2 lg:grid-cols-1 gap-2 max-h-[calc(100vh-11rem)] overflow-y-auto pr-1">
+                <p className="text-[11px] leading-snug text-muted-foreground">
+                  Di HP: tahan sebentar lalu geser, atau ketuk kelas lalu ketuk
+                  slot kosong.
+                  {armedClassroom ? (
+                    <span className="mt-1 block font-semibold text-primary">
+                      Terpilih: {armedClassroom.name}
+                    </span>
+                  ) : null}
+                </p>
+                <div className="grid grid-cols-2 lg:grid-cols-1 gap-2 max-h-[40vh] overflow-y-auto pr-1 lg:max-h-[calc(100vh-11rem)]">
                   {classrooms.map((cls) => (
-                    <DraggableClassroom key={cls.id} classroom={cls} />
+                    <DraggableClassroom
+                      key={cls.id}
+                      classroom={cls}
+                      armed={armedClassroom?.id === cls.id}
+                      onToggleArm={() =>
+                        setArmedClassroom((cur) =>
+                          cur?.id === cls.id ? null : cls
+                        )
+                      }
+                    />
                   ))}
                 </div>
               </div>
@@ -620,9 +954,8 @@ export function RoomSchedulingBoard({
                               roomId={room.id}
                               slotId={slot.id}
                               disabled={roomBlocked}
-                              onQuickAdd={() =>
-                                openNewModal(room.id, slot.start, slot.end)
-                              }
+                              armed={Boolean(armedClassroom)}
+                              onQuickAdd={() => handleQuickAdd(room.id, slot)}
                             >
                               {matched ? (
                                 <DraggableScheduleBlock
@@ -639,59 +972,105 @@ export function RoomSchedulingBoard({
                 </div>
               </div>
             </div>
+            <DragOverlay dropAnimation={null}>
+              {dragLabel ? (
+                <div className="flex items-center gap-2 rounded-lg border border-primary bg-card px-3 py-2 text-xs font-semibold shadow-lg ring-2 ring-primary/40">
+                  <GripVertical className="h-3.5 w-3.5 text-primary" />
+                  {dragLabel}
+                </div>
+              ) : null}
+            </DragOverlay>
           </DndContext>
         </TabsContent>
 
-        {/* Weekly View */}
-        <TabsContent value="weekly" className="mt-4">
-          <div className="grid gap-4 md:grid-cols-3">
-            {DAYS.map((day) => {
-              const items = activeSchedules
-                .filter((s) => s.dayOfWeek === day.value)
-                .sort((a, b) => a.startMinutes - b.startMinutes);
-
-              return (
+        {/* Weekly View — matriks ringkas: tinggi tetap, tidak memanjang ke bawah */}
+        <TabsContent value="weekly" className="mt-4 space-y-3">
+          <div className="relative max-w-sm">
+            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={weeklySearch}
+              onChange={(e) => setWeeklySearch(e.target.value)}
+              placeholder="Cari kelas, ruangan, atau mapel..."
+              className="bg-card pl-9"
+            />
+          </div>
+          <div className="overflow-x-auto rounded-xl border border-border bg-card">
+            <div className="min-w-[760px]">
+              <div className="grid grid-cols-[96px_repeat(6,minmax(0,1fr))] border-b border-border bg-secondary/40 text-xs font-semibold">
+                <div className="p-2 text-muted-foreground">Jam</div>
+                {DAYS.map((day) => {
+                  const count = activeSchedules.filter(
+                    (s) => s.dayOfWeek === day.value
+                  ).length;
+                  return (
+                    <div key={day.value} className="p-2">
+                      {day.label}
+                      <span className="ml-1 font-normal text-muted-foreground">
+                        ({count})
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+              {TIME_SLOTS.map((slot) => (
                 <div
-                  key={day.value}
-                  className="rounded-xl border border-border bg-card p-4 space-y-3"
+                  key={slot.id}
+                  className="grid grid-cols-[96px_repeat(6,minmax(0,1fr))] border-b border-border last:border-b-0"
                 >
-                  <div className="flex items-center justify-between border-b border-border pb-2">
-                    <h3 className="font-semibold">{day.label}</h3>
-                    <Badge variant="secondary">{items.length} jadwal</Badge>
+                  <div className="p-2 font-mono text-[11px] text-muted-foreground">
+                    {slot.start}
+                    <br />
+                    {slot.end}
                   </div>
-                  {items.length === 0 ? (
-                    <p className="py-6 text-center text-xs text-muted-foreground">
-                      Belum ada jadwal
-                    </p>
-                  ) : (
-                    <div className="space-y-2">
-                      {items.map((item) => (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() => openEditModal(item)}
-                          className="w-full rounded-lg border border-border bg-secondary/40 p-2.5 text-left hover:bg-secondary transition-colors"
-                        >
-                          <div className="flex items-center justify-between text-xs">
+                  {DAYS.map((day) => {
+                    const q = weeklySearch.trim().toLowerCase();
+                    const items = activeSchedules
+                      .filter(
+                        (s) =>
+                          s.dayOfWeek === day.value &&
+                          s.startMinutes < slot.endMin &&
+                          s.endMinutes > slot.startMin &&
+                          (!q ||
+                            `${s.classroomName} ${s.roomName} ${s.subjectName ?? ""}`
+                              .toLowerCase()
+                              .includes(q))
+                      )
+                      .sort((a, b) =>
+                        a.classroomName.localeCompare(b.classroomName)
+                      );
+                    return (
+                      <div
+                        key={day.value}
+                        className="max-h-36 space-y-1 overflow-y-auto border-l border-border p-1.5"
+                      >
+                        {items.map((item) => (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => openEditModal(item)}
+                            title={`${item.classroomName} · ${item.roomName}${item.subjectName ? ` · ${item.subjectName}` : ""}`}
+                            className="block w-full rounded-md border border-border bg-secondary/40 px-1.5 py-1 text-left text-[11px] leading-tight transition-colors hover:bg-secondary"
+                          >
                             <span className="font-semibold">
                               {item.classroomName}
                             </span>
-                            <span className="font-mono text-primary">
-                              {item.startTime}–{item.endTime}
+                            <span className="block truncate text-muted-foreground">
+                              {item.roomName}
+                              {item.subjectName ? ` · ${item.subjectName}` : ""}
                             </span>
-                          </div>
-                          <p className="mt-0.5 text-xs text-muted-foreground">
-                            {item.roomName}
-                            {item.subjectName ? ` · ${item.subjectName}` : ""}
-                          </p>
-                        </button>
-                      ))}
-                    </div>
-                  )}
+                          </button>
+                        ))}
+                      </div>
+                    );
+                  })}
                 </div>
-              );
-            })}
+              ))}
+            </div>
           </div>
+          <p className="text-xs text-muted-foreground">
+            Klik jadwal untuk mengubah atau membatalkannya. Untuk menambah
+            jadwal, gunakan Papan Harian atau “Isi Jadwal Mapel Massal”.
+          </p>
         </TabsContent>
 
         {/* Room Availability */}
@@ -1057,6 +1436,17 @@ export function RoomSchedulingBoard({
           </form>
         </DialogContent>
       </Dialog>
+
+      <BulkScheduleDialog
+        open={bulkOpen}
+        onOpenChange={setBulkOpen}
+        semesterId={semesterId}
+        rooms={rooms}
+        classrooms={classrooms}
+        subjects={subjects}
+        teachings={teachings}
+        schedules={schedules}
+      />
 
       <ConfirmDialog
         open={confirmCancelOpen}

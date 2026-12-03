@@ -5,6 +5,7 @@ import { prisma } from "@/lib/db";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/shared/empty-state";
+import { SearchableBlock } from "@/components/shared/searchable-block";
 
 export default async function TeacherClassesPage() {
   const { teacher } = await requireTeacher();
@@ -92,10 +93,12 @@ export default async function TeacherClassesPage() {
           description="Hubungi Super Admin untuk menetapkan mata pelajaran, kelas mengajar, atau peran Wali Kelas Anda."
         />
       ) : (
+        <SearchableBlock placeholder="Cari kelas atau mata pelajaran...">
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {classes.map((cls) => (
             <div
               key={cls.id}
+              data-search={`${cls.name} ${cls.subjects.join(" ")}`}
               className="flex flex-col justify-between rounded-xl border border-border bg-card p-5"
             >
               <div>
@@ -136,6 +139,7 @@ export default async function TeacherClassesPage() {
             </div>
           ))}
         </div>
+        </SearchableBlock>
       )}
     </div>
   );

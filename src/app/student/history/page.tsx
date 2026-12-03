@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/card";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { EmptyState } from "@/components/shared/empty-state";
+import { SearchableBlock } from "@/components/shared/searchable-block";
 
 export default async function StudentAcademicHistoryPage() {
   const { student } = await requireStudent();
@@ -68,6 +69,7 @@ export default async function StudentAcademicHistoryPage() {
               {classHistories.map((h) => (
                 <div
                   key={h.id}
+                  data-search={`${h.academicYear.name} ${h.classroom?.name ?? ""} ${h.major.name}`}
                   className="flex flex-col gap-1 py-3 sm:flex-row sm:items-center sm:justify-between"
                 >
                   <div>
@@ -102,6 +104,7 @@ export default async function StudentAcademicHistoryPage() {
               {pastGrades.map((g) => (
                 <div
                   key={g.id}
+                  data-search={`${g.subject.name} ${g.assignment?.title ?? g.assignmentTitle ?? ""}`}
                   className="flex items-center justify-between gap-3 py-2.5 text-sm"
                 >
                   <div>

@@ -1,6 +1,5 @@
 "use server";
 
-import { randomBytes } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { hashPassword } from "better-auth/crypto";
 import { prisma } from "@/lib/db";
@@ -27,15 +26,11 @@ export interface ActionResult<T = unknown> {
   data?: T;
 }
 
-function generateUniqueTemporaryPassword(length = 10): string {
-  const alphabet =
-    "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$";
-  const bytes = randomBytes(length);
-  let out = "";
-  for (let i = 0; i < length; i++) {
-    out += alphabet[bytes[i]! % alphabet.length];
-  }
-  return out;
+// Password awal semua akun siswa baru (satuan maupun impor massal).
+const DEFAULT_STUDENT_PASSWORD = "Student123!";
+
+function generateUniqueTemporaryPassword(): string {
+  return DEFAULT_STUDENT_PASSWORD;
 }
 
 function timeToMinutes(hhmm: string): number {
@@ -2335,6 +2330,145 @@ export async function saveRoomScheduleAction(
         error instanceof Error ? error.message : "Gagal menyimpan jadwal.",
     };
   }
+}
+
+/**
+ * Isi jadwal mapel satu kelas sekaligus (banyak hari/jam dalam satu kali simpan).
+ * Slot yang bentrok dilewati dan dilaporkan, sisanya tetap disimpan.
+ */
+export async function bulkSaveRoomSchedulesAction(input: {
+  semesterId: string;
+  classroomId: string;
+  roomId: string;
+  items: {
+    dayOfWeek: number;
+    startTime: string;
+    endTime: string;
+    subjectId: string;
+    roomId?: string;
+  }[];
+}): Promise<ActionResult<{ created: number; skipped: string[] }>> {
+  const { user: admin } = await requireSuperAdmin();
+
+  if (input.items.length === 0) {
+    return { success: false, error: "Pilih minimal satu mata pelajaran." };
+  }
+  if (input.items.length > 80) {
+    return { success: false, error: "Terlalu banyak slot dalam satu kali simpan." };
+  }
+
+  const [classroom, rooms, subjects, teachings] = await Promise.all([
+    prisma.classroom.findUnique({
+      where: { id: input.classroomId },
+      select: { id: true, name: true },
+    }),
+    prisma.schoolRoom.findMany({
+      select: { id: true, name: true, status: true },
+    }),
+    prisma.subject.findMany({ select: { id: true, name: true } }),
+    prisma.teacherAssignment.findMany({
+      where: { classroomId: input.classroomId, isActive: true },
+      select: { subjectId: true, teacherId: true },
+    }),
+  ]);
+  if (!classroom) return { success: false, error: "Kelas tidak ditemukan." };
+
+  const roomMap = new Map(rooms.map((r) => [r.id, r]));
+  const subjectMap = new Map(subjects.map((x) => [x.id, x.name]));
+  const teacherBySubject = new Map(teachings.map((t) => [t.subjectId, t.teacherId]));
+
+  let created = 0;
+  const skipped: string[] = [];
+  const today = new Date();
+
+  for (const item of input.items) {
+    const roomId = item.roomId || input.roomId;
+    const room = roomMap.get(roomId);
+    const label = `${subjectMap.get(item.subjectId) ?? "Mapel"} (hari ${item.dayOfWeek}, ${item.startTime}–${item.endTime})`;
+    const startMinutes = timeToMinutes(item.startTime);
+    const endMinutes = timeToMinutes(item.endTime);
+
+    if (!room || room.status === "MAINTENANCE" || room.status === "UNAVAILABLE") {
+      skipped.push(`${label}: ruangan tidak tersedia`);
+      continue;
+    }
+    if (endMinutes <= startMinutes || item.dayOfWeek < 1 || item.dayOfWeek > 7) {
+      skipped.push(`${label}: waktu tidak valid`);
+      continue;
+    }
+
+    try {
+      await prisma.$transaction(async (tx) => {
+        const overlap = {
+          status: "ACTIVE" as const,
+          semesterId: input.semesterId,
+          dayOfWeek: item.dayOfWeek,
+          startMinutes: { lt: endMinutes },
+          endMinutes: { gt: startMinutes },
+        };
+        const roomConflict = await tx.roomSchedule.findFirst({
+          where: { ...overlap, roomId },
+          include: { classroom: { select: { name: true } } },
+        });
+        if (roomConflict) {
+          throw new Error(`${room.name} dipakai ${roomConflict.classroom.name}`);
+        }
+        const classConflict = await tx.roomSchedule.findFirst({
+          where: { ...overlap, classroomId: input.classroomId },
+          include: { room: { select: { name: true } } },
+        });
+        if (classConflict) {
+          throw new Error(`kelas sudah dijadwalkan di ${classConflict.room.name}`);
+        }
+        const row = await tx.roomSchedule.create({
+          data: {
+            roomId,
+            classroomId: input.classroomId,
+            subjectId: item.subjectId,
+            teacherId: teacherBySubject.get(item.subjectId) ?? null,
+            semesterId: input.semesterId,
+            title: null,
+            scheduleDate: today,
+            dayOfWeek: item.dayOfWeek,
+            startTime: item.startTime,
+            endTime: item.endTime,
+            startMinutes,
+            endMinutes,
+            isRecurring: true,
+            scheduleType: "CLASS",
+            status: "ACTIVE",
+            createdById: admin.id,
+          },
+        });
+        await tx.roomScheduleHistory.create({
+          data: {
+            roomScheduleId: row.id,
+            action: "CREATED",
+            details: `Dijadwalkan massal di ${room.name} (${item.startTime}–${item.endTime}, hari ke-${item.dayOfWeek}).`,
+            changedById: admin.id,
+          },
+        });
+      });
+      created++;
+    } catch (error) {
+      skipped.push(
+        `${label}: ${error instanceof Error ? error.message : "gagal disimpan"}`
+      );
+    }
+  }
+
+  await logActivity({
+    actorId: admin.id,
+    action: "ROOM_SCHEDULE_BULK_CREATED",
+    entityType: "RoomSchedule",
+    entityId: input.classroomId,
+    summary: `Mengisi ${created} jadwal massal untuk kelas ${classroom.name} (${skipped.length} dilewati).`,
+  });
+
+  revalidatePath("/admin/scheduling");
+  revalidatePath("/teacher/schedule");
+  revalidatePath("/student/schedule");
+  return { success: true, data: { created, skipped } };
 }
 
 export async function cancelRoomScheduleAction(

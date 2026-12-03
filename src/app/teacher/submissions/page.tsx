@@ -1,14 +1,22 @@
 import { requireTeacher } from "@/lib/session";
 import { prisma } from "@/lib/db";
+import { getTeacherAssignmentOverview } from "@/services/teacher-queries";
 import {
   SubmissionsWorkspace,
   type TeacherSubmissionRow,
 } from "@/components/teacher/submissions-workspace";
 
-export default async function TeacherSubmissionsPage() {
+export default async function TeacherSubmissionsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ assignment?: string }>;
+}) {
+  const { assignment: assignmentParam } = await searchParams;
   const { teacher } = await requireTeacher();
 
-  const submissions = await prisma.submission.findMany({
+  const [assignments, submissions] = await Promise.all([
+    getTeacherAssignmentOverview(teacher.id),
+    prisma.submission.findMany({
     where: {
       assignment: { teacherId: teacher.id },
       status: { not: "NOT_STARTED" },
@@ -27,12 +35,14 @@ export default async function TeacherSubmissionsPage() {
       grade: { select: { finalScore: true, feedback: true } },
     },
     orderBy: [{ submittedAt: "desc" }],
-  });
+    }),
+  ]);
 
   const rows: TeacherSubmissionRow[] = submissions.map((s) => ({
     id: s.id,
     studentName: s.student.user.name,
     nis: s.student.nis,
+    classroomId: s.classroomId,
     classroomName: s.classroom.name,
     assignmentId: s.assignment.id,
     assignmentTitle: s.assignment.title,
@@ -45,5 +55,11 @@ export default async function TeacherSubmissionsPage() {
     feedback: s.grade?.feedback ?? null,
   }));
 
-  return <SubmissionsWorkspace submissions={rows} />;
+  return (
+    <SubmissionsWorkspace
+      assignments={assignments}
+      submissions={rows}
+      initialAssignmentId={assignmentParam}
+    />
+  );
 }

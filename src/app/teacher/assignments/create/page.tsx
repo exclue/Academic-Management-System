@@ -21,7 +21,9 @@ export default async function TeacherCreateAssignmentPage() {
       </Button>
 
       <TeacherAssignmentForm
-        teachingOptions={teacherAssignments.map((ta) => ({
+        teachingOptions={teacherAssignments
+          .filter((ta) => ta.subject.isActive)
+          .map((ta) => ({
           subjectId: ta.subject.id,
           subjectName: ta.subject.name,
           classroomId: ta.classroom.id,

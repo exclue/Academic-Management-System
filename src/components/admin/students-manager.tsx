@@ -222,7 +222,7 @@ export function StudentsManager({
         nisn: "",
         nik: "",
       }));
-      toast.success("Akun siswa dibuat dengan password sementara unik");
+      toast.success("Akun siswa dibuat dengan password awal Student123!");
     });
   }
 
@@ -709,7 +709,7 @@ export function StudentsManager({
         open={confirmCreateOpen}
         onOpenChange={setConfirmCreateOpen}
         title="Apakah kamu yakin ingin membuat akun siswa ini?"
-        description={`Siswa ${form.name} akan dibuatkan akun dengan password sementara unik${selectedCreateClassroom ? ` di kelas ${selectedCreateClassroom.name} (${selectedCreateClassroom.majorCode})` : ""}.`}
+        description={`Siswa ${form.name} akan dibuatkan akun dengan password awal Student123!${selectedCreateClassroom ? ` di kelas ${selectedCreateClassroom.name} (${selectedCreateClassroom.majorCode})` : ""}.`}
         confirmLabel="Ya, Buat Akun"
         destructive={false}
         loading={isPending}

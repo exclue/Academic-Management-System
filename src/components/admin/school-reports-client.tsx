@@ -20,6 +20,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { SearchableBlock } from "@/components/shared/searchable-block";
 
 export interface ReportGradeRow {
   studentName: string;
@@ -233,6 +234,7 @@ export function SchoolReportsClient({
         </Select>
       </div>
 
+      <SearchableBlock placeholder="Cari nama siswa, NIS, atau judul tugas...">
       <div className="rounded-xl border border-border bg-card overflow-x-auto">
         <Table>
           <TableHeader>
@@ -257,7 +259,10 @@ export function SchoolReportsClient({
               </TableRow>
             ) : (
               filtered.map((r, i) => (
-                <TableRow key={`${r.nis}-${r.assignmentTitle}-${i}`}>
+                <TableRow
+                  key={`${r.nis}-${r.assignmentTitle}-${i}`}
+                  data-search={`${r.studentName} ${r.nis} ${r.assignmentTitle}`}
+                >
                   <TableCell>
                     <p className="font-medium">{r.studentName}</p>
                     <p className="font-mono text-xs text-muted-foreground">
@@ -279,6 +284,7 @@ export function SchoolReportsClient({
           </TableBody>
         </Table>
       </div>
+          </SearchableBlock>
     </div>
   );
 }

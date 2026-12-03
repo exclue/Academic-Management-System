@@ -15,6 +15,7 @@ import {
   FacilityUtilizationChart,
   TeacherActivityBarChart,
 } from "@/components/admin/school-analytics-charts";
+import { SearchableBlock } from "@/components/shared/searchable-block";
 
 export default async function AdminSchoolAnalyticsPage() {
   await requireSuperAdmin();
@@ -266,10 +267,12 @@ export default async function AdminSchoolAnalyticsPage() {
               Tidak ada siswa yang memicu indikator risiko saat ini.
             </p>
           ) : (
+            <SearchableBlock placeholder="Cari nama, NIS, atau kelas siswa...">
             <div className="divide-y divide-border">
               {atRiskCandidates.map((item) => (
                 <Link
                   key={item.id}
+                  data-search={`${item.name} ${item.nis} ${item.classroom}`}
                   href={`/admin/students/${item.id}`}
                   className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between hover:opacity-80"
                 >
@@ -291,6 +294,7 @@ export default async function AdminSchoolAnalyticsPage() {
                 </Link>
               ))}
             </div>
+            </SearchableBlock>
           )}
         </CardContent>
       </Card>
