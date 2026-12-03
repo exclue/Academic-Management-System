@@ -5,7 +5,6 @@ import {
   BookOpen,
   Calendar,
   ClipboardCheck,
-  Megaphone,
 } from "lucide-react";
 import { requireStudent } from "@/lib/session";
 import { prisma } from "@/lib/db";
@@ -19,6 +18,8 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { StatusBadge } from "@/components/shared/status-badge";
+import { UpdatesFeed } from "@/components/shared/updates-feed";
+import { getUpdatesFeed } from "@/services/updates-feed";
 
 function getGreeting(hour: number) {
   if (hour < 12) return "Selamat pagi";
@@ -29,7 +30,7 @@ function getGreeting(hour: number) {
 
 export default async function StudentDashboardPage() {
   const { user, student } = await requireStudent();
-  const [data, classroomInfo] = await Promise.all([
+  const [data, classroomInfo, feed] = await Promise.all([
     getStudentDashboardData({
       id: student.id,
       userId: user.id,
@@ -50,6 +51,15 @@ export default async function StudentDashboardPage() {
           },
         })
       : null,
+    getUpdatesFeed({
+      role: "STUDENT",
+      userId: user.id,
+      student: {
+        majorId: student.majorId,
+        gradeLevelId: student.gradeLevelId,
+        classroomId: student.classroomId,
+      },
+    }),
   ]);
 
   const homeroomTeacher = classroomInfo?.homeroomTeacher ?? null;
@@ -95,36 +105,8 @@ export default async function StudentDashboardPage() {
         </div>
       </div>
 
-      {/* Announcements */}
-      {data.announcements.length > 0 ? (
-        <div className="rounded-xl border border-border bg-card p-4">
-          <div className="flex items-center gap-2 text-sm font-semibold">
-            <Megaphone className="h-4 w-4 text-primary" />
-            <span>Pengumuman Sekolah &amp; Kelas</span>
-          </div>
-          <div className="mt-3 divide-y divide-border">
-            {data.announcements.slice(0, 3).map((a) => (
-              <div
-                key={a.id}
-                className="flex flex-col gap-1 py-2.5 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between"
-              >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <StatusBadge value={a.priority} />
-                    <p className="truncate text-sm font-medium">{a.title}</p>
-                  </div>
-                  <p className="mt-0.5 line-clamp-1 text-xs text-muted-foreground">
-                    {a.content}
-                  </p>
-                </div>
-                <span className="shrink-0 text-xs text-muted-foreground">
-                  {format(a.publishAt, "dd MMM")}
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
-      ) : null}
+      {/* Pembaruan: pengumuman sekolah, tugas, nilai, laporan */}
+      <UpdatesFeed items={feed} />
 
       {/* Academic Summary */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">

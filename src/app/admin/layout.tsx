@@ -26,7 +26,7 @@ export default async function AdminLayout({
     },
     { label: "Jurusan & Kelas", href: "/admin/academics", icon: "academics" },
     {
-      label: "Tahun Ajaran & Naik Kelas",
+      label: "Tahun Ajaran",
       href: "/admin/academic-years",
       icon: "history",
     },

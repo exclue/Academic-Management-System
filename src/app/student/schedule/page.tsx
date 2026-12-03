@@ -1,71 +1,64 @@
-import { CalendarDays } from "lucide-react";
 import { requireStudent } from "@/lib/session";
 import { prisma } from "@/lib/db";
-import { Badge } from "@/components/ui/badge";
-import { EmptyState } from "@/components/shared/empty-state";
-
-const DAYS = ["", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"];
+import {
+  StudentScheduleView,
+  type StudentScheduleItem,
+} from "@/components/student/student-schedule-view";
 
 export default async function StudentSchedulePage() {
   const { student } = await requireStudent();
 
-  const schedules = student.classroomId
-    ? await prisma.roomSchedule.findMany({
-        where: { classroomId: student.classroomId, status: "ACTIVE" },
-        include: {
-          room: { select: { name: true, floor: true } },
-          subject: { select: { name: true } },
-          teacher: { include: { user: { select: { name: true } } } },
-        },
-        orderBy: [{ dayOfWeek: "asc" }, { startMinutes: "asc" }],
-      })
-    : [];
+  // Jadwal semua kelas di semester berjalan, supaya siswa bisa melihat ruangan kelas lain
+  const currentSemester = await prisma.semester.findFirst({
+    where: { isCurrent: true },
+    select: { id: true },
+  });
+
+  const schedules = await prisma.roomSchedule.findMany({
+    where: {
+      status: "ACTIVE",
+      ...(currentSemester ? { semesterId: currentSemester.id } : {}),
+    },
+    include: {
+      room: { select: { name: true, floor: true } },
+      classroom: { select: { id: true, name: true } },
+      subject: { select: { name: true } },
+      teacher: { include: { user: { select: { name: true } } } },
+    },
+    orderBy: [{ dayOfWeek: "asc" }, { startMinutes: "asc" }],
+  });
+
+  const items: StudentScheduleItem[] = schedules.map((s) => ({
+    id: s.id,
+    dayOfWeek: s.dayOfWeek,
+    startTime: s.startTime,
+    endTime: s.endTime,
+    startMinutes: s.startMinutes,
+    endMinutes: s.endMinutes,
+    roomName: s.room.name,
+    floor: s.room.floor,
+    classroomId: s.classroom.id,
+    classroomName: s.classroom.name,
+    subjectName: s.subject?.name ?? null,
+    title: s.title,
+    scheduleType: s.scheduleType,
+    teacherName: s.teacher?.user.name ?? null,
+  }));
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">
-          Jadwal Pelajaran, Ujian &amp; Kegiatan
-        </h1>
+        <h1 className="text-2xl font-bold tracking-tight">Jadwal &amp; Ruangan</h1>
         <p className="text-sm text-muted-foreground">
-          Jadwal resmi kelas {student.classroom?.name ?? "Anda"} beserta lokasi
-          ruangan.
+          Lihat jadwal kelas {student.classroom?.name ?? "Anda"} dan ruangan yang
+          dipakai kelas lain.
         </p>
       </div>
-
-      {schedules.length === 0 ? (
-        <EmptyState
-          icon={CalendarDays}
-          title="Belum ada jadwal kelas"
-          description="Jadwal pelajaran, ujian, atau kegiatan sekolah akan muncul setelah dijadwalkan."
-        />
-      ) : (
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {schedules.map((s) => (
-            <div
-              key={s.id}
-              className="rounded-xl border border-border bg-card p-4 space-y-2"
-            >
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-1.5">
-                  <Badge variant="secondary">{DAYS[s.dayOfWeek]}</Badge>
-                  <Badge variant="outline">{s.scheduleType}</Badge>
-                </div>
-                <span className="font-mono text-xs font-semibold text-primary">
-                  {s.startTime} – {s.endTime}
-                </span>
-              </div>
-              <h3 className="font-semibold">
-                {s.subject?.name ?? s.title ?? "Kegiatan Kelas"}
-              </h3>
-              <p className="text-xs text-muted-foreground">
-                Ruangan: {s.room.name}
-                {s.teacher ? ` · ${s.teacher.user.name}` : ""}
-              </p>
-            </div>
-          ))}
-        </div>
-      )}
+      <StudentScheduleView
+        items={items}
+        myClassroomId={student.classroomId}
+        myClassroomName={student.classroom?.name ?? null}
+      />
     </div>
   );
 }

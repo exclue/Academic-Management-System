@@ -17,6 +17,7 @@ export default async function AdminRoomSchedulingPage() {
     teachers,
     schedules,
     historyLogs,
+    teachings,
   ] = await Promise.all([
     prisma.semester.findFirst({ where: { isCurrent: true } }),
     prisma.schoolRoom.findMany({
@@ -50,6 +51,14 @@ export default async function AdminRoomSchedulingPage() {
       orderBy: { changedAt: "desc" },
       take: 30,
       include: { changedBy: { select: { name: true } } },
+    }),
+    prisma.teacherAssignment.findMany({
+      where: {
+        isActive: true,
+        classroom: { isActive: true, academicYear: { isCurrent: true } },
+        subject: { isActive: true },
+      },
+      select: { classroomId: true, subjectId: true, teacherId: true },
     }),
   ]);
 
@@ -98,6 +107,7 @@ export default async function AdminRoomSchedulingPage() {
       classrooms={classrooms}
       subjects={subjects}
       teachers={teachers.map((t) => ({ id: t.id, name: t.user.name }))}
+      teachings={teachings}
       schedules={scheduleRows}
       historyLogs={historyRows}
     />

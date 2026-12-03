@@ -22,18 +22,21 @@ import {
 } from "@/components/ui/card";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { HomeroomBadge } from "@/components/shared/homeroom-badge";
+import { UpdatesFeed } from "@/components/shared/updates-feed";
+import { getUpdatesFeed } from "@/services/updates-feed";
 
 const DAY_NAMES = ["", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"];
 
 export default async function TeacherDashboardPage() {
   const { user, teacher } = await requireTeacher();
-  const [data, homeroomClasses] = await Promise.all([
+  const [data, homeroomClasses, feed] = await Promise.all([
     getTeacherDashboardData(teacher.id),
     prisma.classroom.findMany({
       where: { homeroomTeacherId: teacher.id, isActive: true },
       orderBy: { name: "asc" },
       select: { id: true, name: true },
     }),
+    getUpdatesFeed({ role: "TEACHER", userId: user.id, teacherId: teacher.id }),
   ]);
 
   return (
@@ -69,6 +72,8 @@ export default async function TeacherDashboardPage() {
           </Button>
         </div>
       </div>
+
+      <UpdatesFeed items={feed} />
 
       {/* KPI Row */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">

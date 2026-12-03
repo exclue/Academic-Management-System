@@ -2,33 +2,30 @@
 
 import { useMemo, useState, useTransition } from "react";
 import { format } from "date-fns";
-import { ArrowRight, CheckCircle2, Plus } from "lucide-react";
+import {
+  ArrowRight,
+  CalendarPlus,
+  CheckCircle2,
+  GraduationCap,
+  Search,
+} from "lucide-react";
 import { toast } from "sonner";
 import {
-  applyPromotionBatchAction,
-  createAcademicYearAction,
   setActiveSemesterAction,
+  startNewAcademicYearAction,
 } from "@/services/admin-actions";
+import {
+  buildRolloverPlan,
+  type GradeInfo,
+  type RolloverSourceClass,
+} from "@/lib/year-rollover";
+import { cn } from "@/lib/utils";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import type { ClassHistoryStatus } from "@/generated/prisma/client";
 
 interface AcademicYearRow {
   id: string;
@@ -40,462 +37,437 @@ interface AcademicYearRow {
   semesters: { id: string; name: string; number: number; isCurrent: boolean }[];
 }
 
-interface PromotionCandidate {
+export interface RolloverStudent {
   studentId: string;
   name: string;
   nis: string;
-  currentGradeCode: string;
-  currentMajorId: string;
-  currentMajorCode: string;
-  currentClassroomId: string | null;
-  currentClassroomName: string | null;
+  classroomId: string;
+  classroomName: string;
 }
 
 interface AcademicYearsManagerProps {
   years: AcademicYearRow[];
-  activeStudents: PromotionCandidate[];
-  gradeLevels: { id: string; code: string; order: number }[];
-  majors: { id: string; code: string }[];
-  allClassrooms: {
-    id: string;
-    name: string;
-    academicYearId: string;
-    gradeLevelId: string;
-    majorId: string;
-  }[];
+  grades: GradeInfo[];
+  sourceClasses: RolloverSourceClass[];
+  students: RolloverStudent[];
+  suggested: { name: string; startDate: string; endDate: string };
 }
 
 export function AcademicYearsManager({
   years,
-  activeStudents,
-  gradeLevels,
-  majors,
-  allClassrooms,
+  grades,
+  sourceClasses,
+  students,
+  suggested,
 }: AcademicYearsManagerProps) {
   const [isPending, startTransition] = useTransition();
-  const [newYear, setNewYear] = useState({
-    name: "2026/2027",
-    startDate: "2026-07-13",
-    endDate: "2027-06-19",
-    setAsCurrent: false,
-  });
-
-  const [targetYearId, setTargetYearId] = useState<string>(
-    years.find((y) => !y.isCurrent && !y.promotionApplied)?.id ??
-      years[0]?.id ??
-      ""
+  const [form, setForm] = useState(suggested);
+  const [included, setIncluded] = useState<Set<string>>(
+    new Set(sourceClasses.map((c) => c.id))
   );
+  const [opts, setOpts] = useState({
+    carryTeaching: true,
+    carryHomeroom: true,
+    carrySchedules: true,
+    createIntakeClasses: true,
+  });
+  const [retained, setRetained] = useState<Set<string>>(new Set());
+  const [showRetained, setShowRetained] = useState(false);
+  const [q, setQ] = useState("");
+  const [confirmStart, setConfirmStart] = useState(false);
   const [confirmSemester, setConfirmSemester] = useState<{
     id: string;
     name: string;
     yearName: string;
   } | null>(null);
-  const [confirmPromotionOpen, setConfirmPromotionOpen] = useState(false);
 
-  // Build default promotion decisions (X -> XI, XI -> XII, XII -> GRADUATED)
-  const gradeByCode = useMemo(
-    () => new Map(gradeLevels.map((g) => [g.code, g])),
-    [gradeLevels]
+  const plan = useMemo(
+    () => buildRolloverPlan(sourceClasses, grades),
+    [sourceClasses, grades]
   );
 
-  const [overrides, setOverrides] = useState<
-    Record<
-      string,
-      {
-        action: ClassHistoryStatus;
-        targetGradeLevelId: string;
-        targetMajorId: string;
-        targetClassroomId: string | null;
-        notes?: string;
-      }
-    >
-  >({});
+  const summary = useMemo(() => {
+    let promoted = 0;
+    let graduated = 0;
+    let stay = 0;
+    let intake = 0;
+    const firstOrder = Math.min(...grades.map((g) => g.order));
+    for (const row of plan) {
+      if (!included.has(row.classroomId)) continue;
+      const src = sourceClasses.find((c) => c.id === row.classroomId)!;
+      const stayHere = students.filter(
+        (s) => s.classroomId === row.classroomId && retained.has(s.studentId)
+      ).length;
+      stay += stayHere;
+      const moving = row.students - stayHere;
+      if (row.toName) promoted += moving;
+      else graduated += moving;
+      const g = grades.find((x) => x.id === src.gradeLevelId);
+      if (opts.createIntakeClasses && g && g.order === firstOrder) intake++;
+    }
+    return { promoted, graduated, stay, intake };
+  }, [plan, included, retained, students, sourceClasses, grades, opts]);
 
-  const computedPlan = useMemo(() => {
-    return activeStudents.map((s) => {
-      if (overrides[s.studentId]) {
-        return { student: s, ...overrides[s.studentId]! };
-      }
-      const nextCode =
-        s.currentGradeCode === "X"
-          ? "XI"
-          : s.currentGradeCode === "XI"
-            ? "XII"
-            : "XII";
-      const nextGradeId =
-        gradeByCode.get(nextCode)?.id ?? gradeByCode.get(s.currentGradeCode)?.id ?? "";
-      const defaultAction: ClassHistoryStatus =
-        s.currentGradeCode === "XII" ? "GRADUATED" : "PROMOTED";
-      const suggestedClassroom =
-        defaultAction === "GRADUATED"
-          ? null
-          : allClassrooms.find(
-              (c) =>
-                c.academicYearId === targetYearId &&
-                c.gradeLevelId === nextGradeId &&
-                c.majorId === s.currentMajorId
-            )?.id ?? null;
+  const candidates = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    return students
+      .filter((s) => included.has(s.classroomId))
+      .filter(
+        (s) =>
+          !needle ||
+          s.name.toLowerCase().includes(needle) ||
+          s.nis.includes(needle) ||
+          s.classroomName.toLowerCase().includes(needle)
+      );
+  }, [students, included, q]);
 
-      return {
-        student: s,
-        action: defaultAction,
-        targetGradeLevelId: nextGradeId,
-        targetMajorId: s.currentMajorId,
-        targetClassroomId: suggestedClassroom,
-        notes: "",
-      };
-    });
-  }, [activeStudents, overrides, gradeByCode, allClassrooms, targetYearId]);
-
-  function handleCreateYear(e: React.FormEvent) {
-    e.preventDefault();
-    startTransition(async () => {
-      const res = await createAcademicYearAction(newYear);
-      if (!res.success || !res.data) {
-        toast.error(res.error ?? "Gagal membuat tahun ajaran");
-        return;
-      }
-      setTargetYearId(res.data.id);
-      toast.success("Tahun ajaran dan semester Ganjil/Genap dibuat");
-    });
+  function toggle<T>(set: Set<T>, value: T, on: boolean): Set<T> {
+    const next = new Set(set);
+    if (on) next.add(value);
+    else next.delete(value);
+    return next;
   }
 
-  function handleApplyPromotion() {
-    if (!targetYearId) {
-      toast.error("Pilih tahun ajaran tujuan promosi.");
-      return;
-    }
+  function handleStart() {
     startTransition(async () => {
-      const res = await applyPromotionBatchAction({
-        targetAcademicYearId: targetYearId,
-        decisions: computedPlan.map((p) => ({
-          studentId: p.student.studentId,
-          action: p.action,
-          targetGradeLevelId: p.targetGradeLevelId,
-          targetMajorId: p.targetMajorId,
-          targetClassroomId: p.targetClassroomId,
-          notes: p.notes,
-        })),
+      const res = await startNewAcademicYearAction({
+        name: form.name,
+        startDate: form.startDate,
+        endDate: form.endDate,
+        classroomIds: [...included],
+        retainedStudentIds: [...retained].filter((id) =>
+          students.some(
+            (s) => s.studentId === id && included.has(s.classroomId)
+          )
+        ),
+        ...opts,
       });
+      setConfirmStart(false);
       if (!res.success || !res.data) {
-        toast.error(res.error ?? "Gagal memproses kenaikan kelas");
+        toast.error(res.error ?? "Gagal memulai tahun ajaran baru");
         return;
       }
       toast.success(
-        `Kenaikan kelas diterapkan untuk ${res.data.processed} siswa. Riwayat tahun sebelumnya tetap terjaga.`
+        `Tahun ajaran ${form.name} dimulai: ${res.data.promoted} naik kelas, ${res.data.graduated} lulus, ${res.data.retained} tinggal kelas, ${res.data.classesCreated} kelas baru.`
       );
+      setRetained(new Set());
     });
   }
+
+  const canStart =
+    included.size > 0 && form.name.trim() && form.startDate && form.endDate;
 
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">
-          Tahun Ajaran &amp; Kenaikan Kelas
-        </h1>
+        <h1 className="text-2xl font-bold tracking-tight">Tahun Ajaran</h1>
         <p className="text-sm text-muted-foreground">
-          Kelola tahun ajaran, semester aktif, dan proses kenaikan kelas
-          terstruktur tanpa menghapus riwayat kelas maupun nilai lama.
+          Mulai tahun ajaran baru sekali klik. Kelas naik utuh, tidak perlu
+          input siswa satu per satu.
         </p>
       </div>
 
-      {/* Academic Years & Semesters */}
-      <div className="grid gap-6 lg:grid-cols-3">
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Buat Tahun Ajaran Baru</CardTitle>
-            <CardDescription>
-              Otomatis membuat Semester 1 (Ganjil) dan Semester 2 (Genap).
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <form onSubmit={handleCreateYear} className="space-y-3">
-              <div className="space-y-1">
-                <Label>Nama Tahun Ajaran</Label>
-                <Input
-                  value={newYear.name}
-                  onChange={(e) =>
-                    setNewYear({ ...newYear, name: e.target.value })
-                  }
-                  placeholder="2026/2027"
-                  required
-                />
-              </div>
-              <div className="grid gap-3 grid-cols-2">
-                <div className="space-y-1">
-                  <Label>Mulai</Label>
-                  <Input
-                    type="date"
-                    value={newYear.startDate}
-                    onChange={(e) =>
-                      setNewYear({ ...newYear, startDate: e.target.value })
-                    }
-                    required
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label>Berakhir</Label>
-                  <Input
-                    type="date"
-                    value={newYear.endDate}
-                    onChange={(e) =>
-                      setNewYear({ ...newYear, endDate: e.target.value })
-                    }
-                    required
-                  />
-                </div>
-              </div>
-              <Button type="submit" className="w-full" disabled={isPending}>
-                <Plus className="mr-1.5 h-4 w-4" />
-                Buat Tahun Ajaran
-              </Button>
-            </form>
-          </CardContent>
-        </Card>
+      {/* Mulai tahun ajaran baru */}
+      <section className="space-y-5 rounded-2xl border border-border bg-card p-4 sm:p-6">
+        <div className="flex items-center gap-2">
+          <CalendarPlus className="h-5 w-5 text-primary" />
+          <h2 className="text-lg font-semibold">Mulai tahun ajaran baru</h2>
+        </div>
 
-        <Card className="lg:col-span-2">
-          <CardHeader>
-            <CardTitle className="text-base">
-              Daftar Tahun Ajaran &amp; Semester
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            {years.map((y) => (
-              <div
-                key={y.id}
-                className="flex flex-col gap-3 rounded-lg border border-border p-4 sm:flex-row sm:items-center sm:justify-between"
+        <div className="grid gap-4 sm:grid-cols-3">
+          <div className="space-y-1.5 sm:col-span-1">
+            <Label className="text-sm">Nama tahun ajaran</Label>
+            <Input
+              className="h-11 text-base sm:text-sm"
+              value={form.name}
+              onChange={(e) => setForm({ ...form, name: e.target.value })}
+              placeholder="2027/2028"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label className="text-sm">Mulai</Label>
+            <Input
+              type="date"
+              className="h-11 text-base sm:text-sm"
+              value={form.startDate}
+              onChange={(e) => setForm({ ...form, startDate: e.target.value })}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label className="text-sm">Berakhir</Label>
+            <Input
+              type="date"
+              className="h-11 text-base sm:text-sm"
+              value={form.endDate}
+              onChange={(e) => setForm({ ...form, endDate: e.target.value })}
+            />
+          </div>
+        </div>
+
+        {/* Pratinjau perpindahan kelas */}
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold">
+              Kelas yang ikut dipindahkan
+            </h3>
+            <div className="flex gap-3 text-sm">
+              <button
+                type="button"
+                className="text-primary hover:underline"
+                onClick={() =>
+                  setIncluded(new Set(sourceClasses.map((c) => c.id)))
+                }
               >
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="font-semibold">{y.name}</span>
-                    {y.isCurrent ? (
-                      <Badge>Aktif</Badge>
-                    ) : null}
-                    {y.promotionApplied ? (
-                      <Badge variant="secondary">Promosi Diterapkan</Badge>
-                    ) : null}
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    {format(new Date(y.startDate), "dd MMM yyyy")} –{" "}
-                    {format(new Date(y.endDate), "dd MMM yyyy")}
-                  </p>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {y.semesters.map((sem) => (
-                    <Button
-                      key={sem.id}
-                      size="sm"
-                      variant={sem.isCurrent ? "default" : "outline"}
-                      disabled={isPending || sem.isCurrent}
-                      onClick={() =>
-                        setConfirmSemester({
-                          id: sem.id,
-                          name: sem.name,
-                          yearName: y.name,
-                        })
-                      }
-                    >
-                      {sem.isCurrent ? (
-                        <CheckCircle2 className="mr-1 h-3.5 w-3.5" />
-                      ) : null}
-                      Semester {sem.name}
-                    </Button>
-                  ))}
-                </div>
-              </div>
-            ))}
-          </CardContent>
-        </Card>
-      </div>
+                Pilih semua
+              </button>
+              <button
+                type="button"
+                className="text-muted-foreground hover:underline"
+                onClick={() => setIncluded(new Set())}
+              >
+                Kosongkan
+              </button>
+            </div>
+          </div>
 
-      {/* Promotion Wizard */}
-      <Card>
-        <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <CardTitle className="text-base">
-              Pratinjau &amp; Penerapan Kenaikan Kelas
-            </CardTitle>
-            <CardDescription>
-              X &rarr; XI, XI &rarr; XII, XII &rarr; Lulus (Alumni). Sesuaikan
-              pengecualian siswa (tinggal kelas, pindah jurusan/kelas, pindah
-              sekolah) sebelum menerapkan.
-            </CardDescription>
-          </div>
-          <div className="flex items-center gap-2">
-            <Select value={targetYearId} onValueChange={setTargetYearId}>
-              <SelectTrigger className="w-[180px]">
-                <SelectValue placeholder="TA Tujuan" />
-              </SelectTrigger>
-              <SelectContent>
-                {years.map((y) => (
-                  <SelectItem key={y.id} value={y.id}>
-                    TA {y.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Button
-              disabled={isPending || computedPlan.length === 0}
-              onClick={() => setConfirmPromotionOpen(true)}
-            >
-              Terapkan Promosi
-              <ArrowRight className="ml-1.5 h-4 w-4" />
-            </Button>
-          </div>
-        </CardHeader>
-        <CardContent>
-          {computedPlan.length === 0 ? (
-            <p className="py-6 text-center text-sm text-muted-foreground">
-              Tidak ada siswa aktif untuk dipromosikan.
+          {plan.length === 0 ? (
+            <p className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
+              Belum ada kelas dengan siswa aktif.
             </p>
           ) : (
-            <div className="divide-y divide-border rounded-lg border border-border">
-              {computedPlan.map((item) => {
-                const targetClassrooms = allClassrooms.filter(
-                  (c) =>
-                    c.academicYearId === targetYearId &&
-                    c.gradeLevelId === item.targetGradeLevelId &&
-                    c.majorId === item.targetMajorId
-                );
-
+            <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {plan.map((row) => {
+                const on = included.has(row.classroomId);
                 return (
-                  <div
-                    key={item.student.studentId}
-                    className="grid gap-3 p-3.5 sm:grid-cols-5 items-center text-sm"
-                  >
-                    <div className="sm:col-span-2">
-                      <p className="font-medium">{item.student.name}</p>
-                      <p className="text-xs text-muted-foreground">
-                        NIS {item.student.nis} &middot; Saat ini:{" "}
-                        {item.student.currentClassroomName ??
-                          `${item.student.currentGradeCode} ${item.student.currentMajorCode}`}
-                      </p>
-                    </div>
-
-                    <Select
-                      value={item.action}
-                      onValueChange={(val) => {
-                        const action = val as ClassHistoryStatus;
-                        const retainedGradeId =
-                          gradeByCode.get(item.student.currentGradeCode)?.id ??
-                          item.targetGradeLevelId;
-                        setOverrides((prev) => ({
-                          ...prev,
-                          [item.student.studentId]: {
-                            action,
-                            targetGradeLevelId:
-                              action === "RETAINED"
-                                ? retainedGradeId
-                                : item.targetGradeLevelId,
-                            targetMajorId: item.targetMajorId,
-                            targetClassroomId:
-                              action === "GRADUATED" ||
-                              action === "TRANSFERRED_OUT"
-                                ? null
-                                : item.targetClassroomId,
-                          },
-                        }));
-                      }}
+                  <li key={row.classroomId}>
+                    <label
+                      className={cn(
+                        "flex cursor-pointer items-center gap-3 rounded-xl border p-3 transition-colors",
+                        on
+                          ? "border-primary/60 bg-primary/5"
+                          : "border-border opacity-60"
+                      )}
                     >
-                      <SelectTrigger>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="PROMOTED">Naik Kelas</SelectItem>
-                        <SelectItem value="RETAINED">
-                          Tidak Naik Kelas
-                        </SelectItem>
-                        <SelectItem value="TRANSFERRED_MAJOR">
-                          Pindah Jurusan
-                        </SelectItem>
-                        <SelectItem value="TRANSFERRED_CLASS">
-                          Pindah Kelas
-                        </SelectItem>
-                        <SelectItem value="GRADUATED">
-                          Lulus (Alumni)
-                        </SelectItem>
-                        <SelectItem value="TRANSFERRED_OUT">
-                          Pindah Sekolah
-                        </SelectItem>
-                      </SelectContent>
-                    </Select>
-
-                    <Select
-                      value={item.targetMajorId}
-                      disabled={
-                        item.action === "GRADUATED" ||
-                        item.action === "TRANSFERRED_OUT"
-                      }
-                      onValueChange={(val) =>
-                        setOverrides((prev) => ({
-                          ...prev,
-                          [item.student.studentId]: {
-                            action: item.action,
-                            targetGradeLevelId: item.targetGradeLevelId,
-                            targetMajorId: val,
-                            targetClassroomId: null,
-                          },
-                        }))
-                      }
-                    >
-                      <SelectTrigger>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {majors.map((m) => (
-                          <SelectItem key={m.id} value={m.id}>
-                            {m.code}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-
-                    <Select
-                      value={item.targetClassroomId ?? "NONE"}
-                      disabled={
-                        item.action === "GRADUATED" ||
-                        item.action === "TRANSFERRED_OUT"
-                      }
-                      onValueChange={(val) =>
-                        setOverrides((prev) => ({
-                          ...prev,
-                          [item.student.studentId]: {
-                            action: item.action,
-                            targetGradeLevelId: item.targetGradeLevelId,
-                            targetMajorId: item.targetMajorId,
-                            targetClassroomId: val === "NONE" ? null : val,
-                          },
-                        }))
-                      }
-                    >
-                      <SelectTrigger>
-                        <SelectValue placeholder="Pilih kelas tujuan" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="NONE">
-                          {item.action === "GRADUATED"
-                            ? "Arsip Alumni"
-                            : "Belum ditempatkan"}
-                        </SelectItem>
-                        {targetClassrooms.map((c) => (
-                          <SelectItem key={c.id} value={c.id}>
-                            {c.name}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
+                      <Checkbox
+                        checked={on}
+                        onCheckedChange={(c) =>
+                          setIncluded((prev) =>
+                            toggle(prev, row.classroomId, Boolean(c))
+                          )
+                        }
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="flex flex-wrap items-center gap-1.5 text-sm font-semibold">
+                          {row.fromName}
+                          <ArrowRight className="h-3.5 w-3.5 text-muted-foreground" />
+                          {row.toName ? (
+                            row.toName
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-amber-600">
+                              <GraduationCap className="h-4 w-4" />
+                              Lulus
+                            </span>
+                          )}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          {row.students} siswa
+                        </p>
+                      </div>
+                    </label>
+                  </li>
                 );
               })}
-            </div>
+            </ul>
           )}
-        </CardContent>
-      </Card>
+        </div>
+
+        {/* Opsi */}
+        <div className="space-y-2">
+          <h3 className="text-sm font-semibold">Ikut dibawa ke tahun baru</h3>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {(
+              [
+                ["carryTeaching", "Guru pengajar tiap mapel"],
+                ["carryHomeroom", "Wali kelas (sesuai nama kelas)"],
+                ["carrySchedules", "Jadwal ruangan pelajaran rutin"],
+                ["createIntakeClasses", "Kelas X kosong untuk siswa baru"],
+              ] as const
+            ).map(([key, label]) => (
+              <label
+                key={key}
+                className="flex cursor-pointer items-center gap-3 rounded-lg border border-border px-3 py-2.5 text-sm"
+              >
+                <Checkbox
+                  checked={opts[key]}
+                  onCheckedChange={(c) =>
+                    setOpts((o) => ({ ...o, [key]: Boolean(c) }))
+                  }
+                />
+                {label}
+              </label>
+            ))}
+          </div>
+        </div>
+
+        {/* Pengecualian: tinggal kelas */}
+        <div className="rounded-xl border border-border">
+          <button
+            type="button"
+            onClick={() => setShowRetained((v) => !v)}
+            className="flex w-full items-center justify-between gap-2 p-3 text-left text-sm font-medium"
+          >
+            <span>
+              Ada siswa tinggal kelas?{" "}
+              <span className="font-normal text-muted-foreground">
+                (opsional
+                {retained.size > 0 ? `, ${retained.size} dipilih` : ""})
+              </span>
+            </span>
+            <span className="text-primary">
+              {showRetained ? "Tutup" : "Pilih siswa"}
+            </span>
+          </button>
+          {showRetained ? (
+            <div className="space-y-3 border-t border-border p-3">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  className="h-11 pl-9 text-base sm:text-sm"
+                  placeholder="Cari nama, NIS, atau kelas"
+                  value={q}
+                  onChange={(e) => setQ(e.target.value)}
+                />
+              </div>
+              <ul className="max-h-72 divide-y divide-border overflow-y-auto rounded-lg border border-border">
+                {candidates.length === 0 ? (
+                  <li className="p-4 text-center text-sm text-muted-foreground">
+                    Tidak ada siswa.
+                  </li>
+                ) : (
+                  candidates.map((s) => (
+                    <li key={s.studentId}>
+                      <label className="flex cursor-pointer items-center gap-3 px-3 py-2.5 text-sm">
+                        <Checkbox
+                          checked={retained.has(s.studentId)}
+                          onCheckedChange={(c) =>
+                            setRetained((prev) =>
+                              toggle(prev, s.studentId, Boolean(c))
+                            )
+                          }
+                        />
+                        <span className="min-w-0 flex-1 truncate font-medium">
+                          {s.name}
+                        </span>
+                        <span className="shrink-0 text-xs text-muted-foreground">
+                          {s.classroomName}
+                        </span>
+                      </label>
+                    </li>
+                  ))
+                )}
+              </ul>
+              <p className="text-xs text-muted-foreground">
+                Siswa terpilih tetap di tingkat yang sama pada kelas bernama
+                sama di tahun baru.
+              </p>
+            </div>
+          ) : null}
+        </div>
+
+        {/* Ringkasan + aksi */}
+        <div className="flex flex-col gap-3 rounded-xl bg-muted/50 p-3 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-sm">
+            <span className="font-semibold">{summary.promoted}</span> naik
+            kelas ·{" "}
+            <span className="font-semibold">{summary.graduated}</span> lulus ·{" "}
+            <span className="font-semibold">{summary.stay}</span> tinggal kelas
+            {summary.intake > 0 ? (
+              <>
+                {" "}
+                · <span className="font-semibold">{summary.intake}</span> kelas
+                X baru
+              </>
+            ) : null}
+          </p>
+          <Button
+            className="h-11 sm:h-10"
+            disabled={isPending || !canStart}
+            onClick={() => setConfirmStart(true)}
+          >
+            <CalendarPlus className="mr-2 h-4 w-4" />
+            Mulai Tahun Ajaran Baru
+          </Button>
+        </div>
+      </section>
+
+      {/* Daftar tahun & semester */}
+      <section className="space-y-3 rounded-2xl border border-border bg-card p-4 sm:p-6">
+        <h2 className="text-base font-semibold">
+          Daftar tahun ajaran &amp; semester
+        </h2>
+        {years.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            Belum ada tahun ajaran.
+          </p>
+        ) : (
+          years.map((y) => (
+            <div
+              key={y.id}
+              className="flex flex-col gap-3 rounded-lg border border-border p-4 sm:flex-row sm:items-center sm:justify-between"
+            >
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-semibold">{y.name}</span>
+                  {y.isCurrent ? <Badge>Aktif</Badge> : null}
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {format(new Date(y.startDate), "dd MMM yyyy")} –{" "}
+                  {format(new Date(y.endDate), "dd MMM yyyy")}
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {y.semesters.map((sem) => (
+                  <Button
+                    key={sem.id}
+                    size="sm"
+                    className="h-10 sm:h-8"
+                    variant={sem.isCurrent ? "default" : "outline"}
+                    disabled={isPending || sem.isCurrent}
+                    onClick={() =>
+                      setConfirmSemester({
+                        id: sem.id,
+                        name: sem.name,
+                        yearName: y.name,
+                      })
+                    }
+                  >
+                    {sem.isCurrent ? (
+                      <CheckCircle2 className="mr-1 h-3.5 w-3.5" />
+                    ) : null}
+                    Semester {sem.name}
+                  </Button>
+                ))}
+              </div>
+            </div>
+          ))
+        )}
+      </section>
+
+      <ConfirmDialog
+        open={confirmStart}
+        onOpenChange={setConfirmStart}
+        title={`Mulai tahun ajaran ${form.name}?`}
+        description={`${summary.promoted} siswa naik kelas, ${summary.graduated} siswa lulus menjadi alumni, ${summary.stay} tinggal kelas. Tahun ajaran baru langsung aktif. Riwayat kelas dan nilai tahun lama tetap tersimpan.`}
+        confirmLabel="Ya, Mulai Sekarang"
+        destructive={false}
+        loading={isPending}
+        onConfirm={handleStart}
+      />
 
       <ConfirmDialog
         open={Boolean(confirmSemester)}
         onOpenChange={(o) => !o && setConfirmSemester(null)}
-        title={`Apakah kamu yakin ingin mengaktifkan Semester ${confirmSemester?.name ?? ""} (${confirmSemester?.yearName ?? ""})?`}
+        title={`Aktifkan Semester ${confirmSemester?.name ?? ""} (${confirmSemester?.yearName ?? ""})?`}
         description="Tahun ajaran dan semester aktif sistem akan beralih ke pilihan ini."
         confirmLabel="Ya, Aktifkan Semester"
         destructive={false}
@@ -509,19 +481,6 @@ export function AcademicYearsManager({
             );
             setConfirmSemester(null);
           });
-        }}
-      />
-
-      <ConfirmDialog
-        open={confirmPromotionOpen}
-        onOpenChange={setConfirmPromotionOpen}
-        title="Apakah kamu yakin ingin menerapkan kenaikan kelas massal ini?"
-        description={`Promosi akan dijalankan untuk ${computedPlan.length} siswa aktif ke tahun ajaran tujuan.`}
-        confirmLabel="Ya, Terapkan Promosi"
-        loading={isPending}
-        onConfirm={() => {
-          setConfirmPromotionOpen(false);
-          handleApplyPromotion();
         }}
       />
     </div>

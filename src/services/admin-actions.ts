@@ -6,6 +6,7 @@ import { hashPassword } from "better-auth/crypto";
 import { prisma } from "@/lib/db";
 import { requireSuperAdmin } from "@/lib/session";
 import { logActivity } from "@/lib/audit";
+import { nextClassroomName, nextGrade } from "@/lib/year-rollover";
 import {
   announcementSchema,
   classroomSchema,
@@ -1053,6 +1054,89 @@ export async function assignTeacherClassSubjectAction(input: {
   }
 }
 
+/**
+ * Atur guru pengajar satu kelas sekaligus (satu guru per mapel).
+ * Hanya mapel yang diubah yang disentuh. Opsional diterapkan juga ke kelas paralel.
+ */
+export async function saveClassTeachingAction(input: {
+  classroomId: string;
+  rows: { subjectId: string; teacherId: string | null }[];
+  alsoApplyToClassroomIds?: string[];
+}): Promise<ActionResult<{ changed: number; classes: number }>> {
+  const { user: admin } = await requireSuperAdmin();
+  if (input.rows.length === 0) {
+    return { success: false, error: "Tidak ada perubahan untuk disimpan." };
+  }
+
+  const targetIds = Array.from(
+    new Set([input.classroomId, ...(input.alsoApplyToClassroomIds ?? [])])
+  );
+  const classrooms = await prisma.classroom.findMany({
+    where: { id: { in: targetIds } },
+    select: { id: true, name: true, academicYearId: true },
+  });
+  if (!classrooms.some((c) => c.id === input.classroomId)) {
+    return { success: false, error: "Kelas tidak ditemukan." };
+  }
+
+  const teacherIds = Array.from(
+    new Set(input.rows.map((r) => r.teacherId).filter((x): x is string => !!x))
+  );
+  const validTeachers = new Set(
+    (
+      await prisma.teacher.findMany({
+        where: { id: { in: teacherIds } },
+        select: { id: true },
+      })
+    ).map((t) => t.id)
+  );
+  if (teacherIds.some((id) => !validTeachers.has(id))) {
+    return { success: false, error: "Ada guru yang tidak ditemukan." };
+  }
+
+  const subjectIds = input.rows.map((r) => r.subjectId);
+  await prisma.$transaction(async (tx) => {
+    for (const c of classrooms) {
+      await tx.teacherAssignment.deleteMany({
+        where: { classroomId: c.id, subjectId: { in: subjectIds } },
+      });
+      const toCreate = input.rows.filter((r) => r.teacherId);
+      if (toCreate.length > 0) {
+        await tx.teacherAssignment.createMany({
+          data: toCreate.map((r) => ({
+            teacherId: r.teacherId!,
+            subjectId: r.subjectId,
+            classroomId: c.id,
+            academicYearId: c.academicYearId,
+          })),
+          skipDuplicates: true,
+        });
+      }
+    }
+  });
+
+  await logActivity({
+    actorId: admin.id,
+    action: "CLASS_TEACHING_SAVED",
+    entityType: "Classroom",
+    entityId: input.classroomId,
+    summary: `Mengatur ${input.rows.length} guru mapel untuk ${classrooms
+      .map((c) => c.name)
+      .join(", ")}.`,
+  });
+
+  for (const c of classrooms) revalidatePath(`/admin/academics/classrooms/${c.id}`);
+  revalidatePath("/admin/teachers");
+  revalidatePath("/admin/scheduling");
+  revalidatePath("/teacher/classes");
+  revalidatePath("/teacher/dashboard");
+  revalidatePath("/teacher/assignments/create");
+  return {
+    success: true,
+    data: { changed: input.rows.length, classes: classrooms.length },
+  };
+}
+
 export async function removeTeacherAssignmentAction(
   assignmentId: string
 ): Promise<ActionResult> {
@@ -1742,6 +1826,306 @@ export async function applyPromotionBatchAction(params: {
   revalidatePath("/admin/students");
   revalidatePath("/admin/dashboard");
   return { success: true, data: { processed: params.decisions.length } };
+}
+
+/**
+ * Mulai tahun ajaran baru secara otomatis dalam satu proses:
+ * - kelas naik utuh (X -> XI, XI -> XII), teman sekelas tetap bersama
+ * - tingkat tertinggi (XII) menjadi alumni
+ * - kelas X baru dibuat kosong, siap diisi siswa baru (lewat scan/impor)
+ * - penugasan guru, wali kelas, dan jadwal ruangan diikutkan sesuai nama kelas
+ * - siswa tinggal kelas dikecualikan lewat retainedStudentIds
+ * Riwayat kelas dan nilai tahun lama tidak diubah.
+ */
+export async function startNewAcademicYearAction(input: {
+  name: string;
+  startDate: string;
+  endDate: string;
+  classroomIds: string[];
+  retainedStudentIds: string[];
+  carryTeaching: boolean;
+  carryHomeroom: boolean;
+  carrySchedules: boolean;
+  createIntakeClasses: boolean;
+}): Promise<
+  ActionResult<{
+    promoted: number;
+    graduated: number;
+    retained: number;
+    classesCreated: number;
+  }>
+> {
+  const { user: admin } = await requireSuperAdmin();
+
+  const name = input.name.trim();
+  if (!name) return { success: false, error: "Nama tahun ajaran wajib diisi." };
+  const start = new Date(input.startDate);
+  const end = new Date(input.endDate);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) {
+    return { success: false, error: "Tanggal mulai dan berakhir tidak valid." };
+  }
+  if (input.classroomIds.length === 0) {
+    return { success: false, error: "Pilih minimal satu kelas yang ikut dipindahkan." };
+  }
+  if (await prisma.academicYear.findUnique({ where: { name } })) {
+    return { success: false, error: `Tahun ajaran ${name} sudah ada.` };
+  }
+
+  const [grades, sources, oldSemester] = await Promise.all([
+    prisma.gradeLevel.findMany({ orderBy: { order: "asc" } }),
+    prisma.classroom.findMany({
+      where: { id: { in: input.classroomIds } },
+      include: {
+        gradeLevel: { select: { id: true, code: true, order: true } },
+        teacherAssignments: {
+          where: { isActive: true },
+          select: { teacherId: true, subjectId: true },
+        },
+        students: {
+          where: { status: "ACTIVE", user: { deletedAt: null } },
+          select: { id: true },
+        },
+      },
+    }),
+    prisma.semester.findFirst({ where: { isCurrent: true } }),
+  ]);
+  if (sources.length === 0) {
+    return { success: false, error: "Kelas yang dipilih tidak ditemukan." };
+  }
+
+  const retained = new Set(input.retainedStudentIds);
+  const gradeInfo = grades.map((g) => ({ id: g.id, code: g.code, order: g.order }));
+  const sourceByName = new Map(sources.map((c) => [c.name, c]));
+
+  const result = { promoted: 0, graduated: 0, retained: 0, classesCreated: 0 };
+
+  await prisma.$transaction(
+    async (tx) => {
+      // 1) Tahun ajaran + semester baru, langsung aktif
+      await tx.academicYear.updateMany({ data: { isCurrent: false } });
+      await tx.semester.updateMany({ data: { isCurrent: false } });
+      const midMs = start.getTime() + (end.getTime() - start.getTime()) / 2;
+      const year = await tx.academicYear.create({
+        data: {
+          name,
+          startDate: start,
+          endDate: end,
+          isCurrent: true,
+          isPublished: true,
+          promotionApplied: true,
+        },
+      });
+      const ganjil = await tx.semester.create({
+        data: {
+          academicYearId: year.id,
+          name: "Ganjil",
+          number: 1,
+          startDate: start,
+          endDate: new Date(midMs),
+          isCurrent: true,
+        },
+      });
+      await tx.semester.create({
+        data: {
+          academicYearId: year.id,
+          name: "Genap",
+          number: 2,
+          startDate: new Date(midMs),
+          endDate: end,
+          isCurrent: false,
+        },
+      });
+
+      // 2) Kelas tahun baru dibuat sesuai kebutuhan (satu kelas per nama)
+      const created = new Map<string, string>(); // nama -> id kelas baru
+      const getOrCreateClass = async (
+        className: string,
+        majorId: string,
+        gradeLevelId: string,
+        capacity: number
+      ) => {
+        const existing = created.get(className);
+        if (existing) return existing;
+        const c = await tx.classroom.create({
+          data: {
+            name: className,
+            majorId,
+            gradeLevelId,
+            academicYearId: year.id,
+            capacity,
+          },
+        });
+        created.set(className, c.id);
+        result.classesCreated++;
+        return c.id;
+      };
+
+      const moveStudents = async (
+        studentIds: string[],
+        targetClassId: string | null,
+        gradeLevelId: string,
+        majorId: string,
+        action: "PROMOTED" | "RETAINED" | "GRADUATED"
+      ) => {
+        if (studentIds.length === 0) return;
+        await tx.studentClassHistory.updateMany({
+          where: { studentId: { in: studentIds }, isLatest: true },
+          data: { isLatest: false },
+        });
+        await tx.student.updateMany({
+          where: { id: { in: studentIds } },
+          data:
+            action === "GRADUATED"
+              ? { status: "ALUMNI", classroomId: null, gradeLevelId, majorId }
+              : { status: "ACTIVE", classroomId: targetClassId, gradeLevelId, majorId },
+        });
+        await tx.studentClassHistory.createMany({
+          data: studentIds.map((studentId) => ({
+            studentId,
+            classroomId: action === "GRADUATED" ? null : targetClassId,
+            academicYearId: year.id,
+            gradeLevelId,
+            majorId,
+            status: action,
+            isLatest: true,
+            notes:
+              action === "RETAINED"
+                ? "Tinggal kelas"
+                : action === "GRADUATED"
+                  ? "Lulus"
+                  : "Naik kelas otomatis",
+          })),
+        });
+      };
+
+      for (const c of sources) {
+        const ids = c.students.map((s) => s.id);
+        const stay = ids.filter((id) => retained.has(id));
+        const go = ids.filter((id) => !retained.has(id));
+        const next = nextGrade(gradeInfo, c.gradeLevel.id);
+
+        // tinggal kelas: ke kelas bernama sama di tahun baru (tingkat sama)
+        if (stay.length > 0) {
+          const targetId = await getOrCreateClass(
+            c.name,
+            c.majorId,
+            c.gradeLevelId,
+            c.capacity
+          );
+          await moveStudents(stay, targetId, c.gradeLevelId, c.majorId, "RETAINED");
+          result.retained += stay.length;
+        }
+
+        if (!next) {
+          await moveStudents(go, null, c.gradeLevelId, c.majorId, "GRADUATED");
+          result.graduated += go.length;
+        } else {
+          const toName = nextClassroomName(c.name, c.gradeLevel.code, next.code);
+          const targetId = await getOrCreateClass(toName, c.majorId, next.id, c.capacity);
+          await moveStudents(go, targetId, next.id, c.majorId, "PROMOTED");
+          result.promoted += go.length;
+        }
+
+        // kelas tingkat pertama: siapkan kelas kosong untuk siswa baru
+        if (input.createIntakeClasses && c.gradeLevel.order === gradeInfo[0]?.order) {
+          await getOrCreateClass(c.name, c.majorId, c.gradeLevelId, c.capacity);
+        }
+      }
+
+      // 3) Ikutkan guru, wali kelas, jadwal: kelas baru bernama N mewarisi kelas lama bernama N
+      const usedHomeroom = new Set<string>();
+      for (const [className, newId] of created) {
+        const old = sourceByName.get(className);
+        if (!old) continue;
+
+        if (input.carryTeaching && old.teacherAssignments.length > 0) {
+          await tx.teacherAssignment.createMany({
+            data: old.teacherAssignments.map((a) => ({
+              teacherId: a.teacherId,
+              subjectId: a.subjectId,
+              classroomId: newId,
+              academicYearId: year.id,
+            })),
+            skipDuplicates: true,
+          });
+        }
+
+        if (
+          input.carryHomeroom &&
+          old.homeroomTeacherId &&
+          !usedHomeroom.has(old.homeroomTeacherId)
+        ) {
+          usedHomeroom.add(old.homeroomTeacherId);
+          await tx.classroom.update({
+            where: { id: newId },
+            data: { homeroomTeacherId: old.homeroomTeacherId },
+          });
+        }
+      }
+
+      if (input.carrySchedules && oldSemester) {
+        const oldSchedules = await tx.roomSchedule.findMany({
+          where: {
+            semesterId: oldSemester.id,
+            status: "ACTIVE",
+            isRecurring: true,
+            scheduleType: "CLASS",
+            classroomId: { in: sources.map((c) => c.id) },
+          },
+        });
+        const nameById = new Map(sources.map((c) => [c.id, c.name]));
+        const rows = oldSchedules.flatMap((sch) => {
+          const newClassId = created.get(nameById.get(sch.classroomId) ?? "");
+          if (!newClassId) return [];
+          return [
+            {
+              roomId: sch.roomId,
+              classroomId: newClassId,
+              subjectId: sch.subjectId,
+              teacherId: input.carryTeaching ? sch.teacherId : null,
+              semesterId: ganjil.id,
+              title: sch.title,
+              scheduleDate: start,
+              dayOfWeek: sch.dayOfWeek,
+              startTime: sch.startTime,
+              endTime: sch.endTime,
+              startMinutes: sch.startMinutes,
+              endMinutes: sch.endMinutes,
+              isRecurring: true,
+              scheduleType: "CLASS" as const,
+              status: "ACTIVE" as const,
+              createdById: admin.id,
+            },
+          ];
+        });
+        if (rows.length > 0) await tx.roomSchedule.createMany({ data: rows });
+      }
+    },
+    { timeout: 120_000, maxWait: 15_000 }
+  );
+
+  await logActivity({
+    actorId: admin.id,
+    action: "ACADEMIC_YEAR_STARTED",
+    entityType: "AcademicYear",
+    summary: `Memulai tahun ajaran ${name}: ${result.promoted} naik kelas, ${result.graduated} lulus, ${result.retained} tinggal kelas, ${result.classesCreated} kelas baru.`,
+  });
+
+  for (const path of [
+    "/admin/academic-years",
+    "/admin/academics",
+    "/admin/students",
+    "/admin/teachers",
+    "/admin/scheduling",
+    "/admin/dashboard",
+    "/teacher/dashboard",
+    "/teacher/classes",
+    "/student/dashboard",
+    "/student/schedule",
+  ]) {
+    revalidatePath(path);
+  }
+  return { success: true, data: result };
 }
 
 // ==================== ROOMS & DRAG-AND-DROP SCHEDULING ====================

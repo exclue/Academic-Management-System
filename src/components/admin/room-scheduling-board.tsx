@@ -93,6 +93,8 @@ interface RoomSchedulingBoardProps {
   classrooms: { id: string; name: string }[];
   subjects: { id: string; name: string }[];
   teachers: { id: string; name: string }[];
+  /** Penugasan guru per kelas + mapel (dipakai untuk mengisi guru otomatis) */
+  teachings: { classroomId: string; subjectId: string; teacherId: string }[];
   schedules: ScheduleBoardItem[];
   historyLogs: ScheduleHistoryLog[];
 }
@@ -240,6 +242,7 @@ export function RoomSchedulingBoard({
   classrooms,
   subjects,
   teachers,
+  teachings,
   schedules,
   historyLogs,
 }: RoomSchedulingBoardProps) {
@@ -263,6 +266,61 @@ export function RoomSchedulingBoard({
     isRecurring: true,
     scheduleType: "CLASS" as "CLASS" | "EXAM" | "ACTIVITY",
   });
+
+  // Mapel yang diajarkan di kelas terpilih; kalau belum ada penugasan, tampilkan semua mapel
+  const classSubjects = useMemo(() => {
+    const ids = new Set(
+      teachings
+        .filter((t) => t.classroomId === form.classroomId)
+        .map((t) => t.subjectId)
+    );
+    const matched = subjects.filter((x) => ids.has(x.id));
+    return { list: matched.length > 0 ? matched : subjects, hasAssignments: matched.length > 0 };
+  }, [teachings, subjects, form.classroomId]);
+
+  const teachersForPick = useMemo(() => {
+    const assignedIds = new Set(
+      teachings
+        .filter(
+          (t) =>
+            t.classroomId === form.classroomId && t.subjectId === form.subjectId
+        )
+        .map((t) => t.teacherId)
+    );
+    const assigned = teachers.filter((t) => assignedIds.has(t.id));
+    const others = teachers.filter((t) => !assignedIds.has(t.id));
+    return { assigned, others };
+  }, [teachings, teachers, form.classroomId, form.subjectId]);
+
+  /** Pilih mapel: guru langsung terisi dari penugasan kelas + mapel itu. */
+  function pickSubject(subjectId: string) {
+    const match = teachings.find(
+      (t) => t.classroomId === form.classroomId && t.subjectId === subjectId
+    );
+    setForm((f) => ({
+      ...f,
+      subjectId,
+      teacherId: match ? match.teacherId : subjectId ? f.teacherId : "",
+    }));
+  }
+
+  /** Pilih kelas: reset mapel/guru bila tidak cocok dengan kelas baru. */
+  function pickClassroom(classroomId: string) {
+    setForm((f) => {
+      const stillValid = teachings.some(
+        (t) => t.classroomId === classroomId && t.subjectId === f.subjectId
+      );
+      const match = teachings.find(
+        (t) => t.classroomId === classroomId && t.subjectId === f.subjectId
+      );
+      return {
+        ...f,
+        classroomId,
+        subjectId: stillValid ? f.subjectId : "",
+        teacherId: stillValid && match ? match.teacherId : stillValid ? f.teacherId : "",
+      };
+    });
+  }
 
   const activeSchedules = useMemo(
     () => schedules.filter((s) => s.status === "ACTIVE"),
@@ -461,7 +519,7 @@ export function RoomSchedulingBoard({
       ) : null}
 
       <Tabs defaultValue="daily">
-        <TabsList>
+        <TabsList className="h-auto w-full justify-start overflow-x-auto">
           <TabsTrigger value="daily">
             <CalendarDays className="mr-1.5 h-3.5 w-3.5" />
             Papan Harian (Drag &amp; Drop)
@@ -696,7 +754,7 @@ export function RoomSchedulingBoard({
 
       {/* Add / Edit Schedule Dialog */}
       <Dialog open={modalOpen} onOpenChange={setModalOpen}>
-        <DialogContent className="sm:max-w-lg">
+        <DialogContent className="max-h-[92dvh] w-[calc(100%-1rem)] max-w-[calc(100%-1rem)] overflow-y-auto sm:max-w-xl">
           <DialogHeader>
             <DialogTitle>
               {editing ? "Ubah Jadwal Ruangan" : "Tambah Jadwal Ruangan"}
@@ -705,139 +763,212 @@ export function RoomSchedulingBoard({
               Konflik ruangan dan konflik kelas dicegah secara otomatis.
             </DialogDescription>
           </DialogHeader>
-          <form onSubmit={handleSaveForm} className="space-y-3.5">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1">
-                <Label>Ruangan</Label>
-                <Select
-                  value={form.roomId}
-                  onValueChange={(v) => setForm({ ...form, roomId: v })}
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {rooms.map((r) => (
-                      <SelectItem key={r.id} value={r.id}>
-                        {r.name} ({r.status})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+          <form onSubmit={handleSaveForm} className="space-y-5">
+            {/* 1. Kelas & mapel: guru terisi otomatis */}
+            <div className="space-y-3">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label className="text-sm">Kelas</Label>
+                  <Select
+                    value={form.classroomId}
+                    onValueChange={(v) => pickClassroom(v)}
+                  >
+                    <SelectTrigger className="h-11 w-full">
+                      <SelectValue>
+                        {(v: string | null) =>
+                          classrooms.find((c) => c.id === v)?.name ?? "Pilih kelas"
+                        }
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      {classrooms.map((c) => (
+                        <SelectItem key={c.id} value={c.id}>
+                          {c.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-sm">Ruangan</Label>
+                  <Select
+                    value={form.roomId}
+                    onValueChange={(v) => setForm({ ...form, roomId: v })}
+                  >
+                    <SelectTrigger className="h-11 w-full">
+                      <SelectValue>
+                        {(v: string | null) =>
+                          rooms.find((r) => r.id === v)?.name ?? "Pilih ruangan"
+                        }
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      {rooms.map((r) => (
+                        <SelectItem key={r.id} value={r.id}>
+                          {r.name}
+                          {r.status !== "AVAILABLE" ? ` (${r.status})` : ""}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
               </div>
-              <div className="space-y-1">
-                <Label>Kelas</Label>
-                <Select
-                  value={form.classroomId}
-                  onValueChange={(v) => setForm({ ...form, classroomId: v })}
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {classrooms.map((c) => (
-                      <SelectItem key={c.id} value={c.id}>
-                        {c.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label className="text-sm">Mata pelajaran</Label>
+                  <Select
+                    value={form.subjectId || "NONE"}
+                    onValueChange={(v) => pickSubject(v === "NONE" ? "" : v)}
+                  >
+                    <SelectTrigger className="h-11 w-full">
+                      <SelectValue>
+                        {(v: string | null) =>
+                          v === "NONE" || !v
+                            ? "Umum / Kegiatan"
+                            : (subjects.find((x) => x.id === v)?.name ?? "Pilih mapel")
+                        }
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="NONE">Umum / Kegiatan</SelectItem>
+                      {classSubjects.list.map((x) => (
+                        <SelectItem key={x.id} value={x.id}>
+                          {x.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  {!classSubjects.hasAssignments ? (
+                    <p className="text-xs text-amber-600">
+                      Kelas ini belum punya penugasan guru. Atur di halaman
+                      kelas agar guru terisi otomatis.
+                    </p>
+                  ) : null}
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-sm">Guru pengajar</Label>
+                  <Select
+                    value={form.teacherId || "NONE"}
+                    onValueChange={(v) =>
+                      setForm({ ...form, teacherId: v === "NONE" ? "" : v })
+                    }
+                  >
+                    <SelectTrigger className="h-11 w-full">
+                      <SelectValue>
+                        {(v: string | null) =>
+                          v === "NONE" || !v
+                            ? "Belum dipilih"
+                            : (teachers.find((t) => t.id === v)?.name ?? "Pilih guru")
+                        }
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="NONE">Belum dipilih</SelectItem>
+                      {teachersForPick.assigned.map((t) => (
+                        <SelectItem key={t.id} value={t.id}>
+                          {t.name} · ditugaskan
+                        </SelectItem>
+                      ))}
+                      {teachersForPick.others.map((t) => (
+                        <SelectItem key={t.id} value={t.id}>
+                          {t.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  {form.teacherId &&
+                  teachersForPick.assigned.some((t) => t.id === form.teacherId) ? (
+                    <p className="text-xs text-emerald-600">
+                      Terisi otomatis dari penugasan kelas.
+                    </p>
+                  ) : null}
+                </div>
               </div>
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1">
-                <Label>Mata Pelajaran (opsional)</Label>
-                <Select
-                  value={form.subjectId || "NONE"}
-                  onValueChange={(v) =>
-                    setForm({ ...form, subjectId: v === "NONE" ? "" : v })
-                  }
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="NONE">Umum / Kegiatan</SelectItem>
-                    {subjects.map((s) => (
-                      <SelectItem key={s.id} value={s.id}>
-                        {s.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+            {/* 2. Waktu: pilih jam pelajaran sekali klik */}
+            <div className="space-y-3">
+              <div className="space-y-1.5">
+                <Label className="text-sm">Hari</Label>
+                <div className="flex flex-wrap gap-2">
+                  {DAYS.map((d) => (
+                    <button
+                      key={d.value}
+                      type="button"
+                      onClick={() => setForm({ ...form, dayOfWeek: d.value })}
+                      className={`h-10 min-w-[4.25rem] flex-1 rounded-lg border px-3 text-sm font-medium transition-colors sm:flex-none ${
+                        form.dayOfWeek === d.value
+                          ? "border-primary bg-primary text-primary-foreground"
+                          : "border-border bg-background hover:bg-muted"
+                      }`}
+                    >
+                      {d.label}
+                    </button>
+                  ))}
+                </div>
               </div>
-              <div className="space-y-1">
-                <Label>Guru Pengajar (opsional)</Label>
-                <Select
-                  value={form.teacherId || "NONE"}
-                  onValueChange={(v) =>
-                    setForm({ ...form, teacherId: v === "NONE" ? "" : v })
-                  }
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="NONE">Belum dipilih</SelectItem>
-                    {teachers.map((t) => (
-                      <SelectItem key={t.id} value={t.id}>
-                        {t.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+
+              <div className="space-y-1.5">
+                <Label className="text-sm">Jam pelajaran</Label>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  {TIME_SLOTS.map((t) => {
+                    const on = form.startTime === t.start && form.endTime === t.end;
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() =>
+                          setForm({ ...form, startTime: t.start, endTime: t.end })
+                        }
+                        className={`h-10 rounded-lg border px-2 text-sm font-medium tabular-nums transition-colors ${
+                          on
+                            ? "border-primary bg-primary text-primary-foreground"
+                            : "border-border bg-background hover:bg-muted"
+                        }`}
+                      >
+                        {t.start} – {t.end}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="grid grid-cols-2 gap-3 pt-1">
+                  <div className="space-y-1">
+                    <Label className="text-xs text-muted-foreground">
+                      Mulai (atur manual)
+                    </Label>
+                    <Input
+                      type="time"
+                      className="h-11 text-base"
+                      value={form.startTime}
+                      onChange={(e) =>
+                        setForm({ ...form, startTime: e.target.value })
+                      }
+                      required
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs text-muted-foreground">
+                      Selesai (atur manual)
+                    </Label>
+                    <Input
+                      type="time"
+                      className="h-11 text-base"
+                      value={form.endTime}
+                      onChange={(e) =>
+                        setForm({ ...form, endTime: e.target.value })
+                      }
+                      required
+                    />
+                  </div>
+                </div>
               </div>
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-3">
-              <div className="space-y-1">
-                <Label>Hari</Label>
-                <Select
-                  value={String(form.dayOfWeek)}
-                  onValueChange={(v) =>
-                    setForm({ ...form, dayOfWeek: Number(v) })
-                  }
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {DAYS.map((d) => (
-                      <SelectItem key={d.value} value={String(d.value)}>
-                        {d.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1">
-                <Label>Jam Mulai</Label>
-                <Input
-                  type="time"
-                  value={form.startTime}
-                  onChange={(e) =>
-                    setForm({ ...form, startTime: e.target.value })
-                  }
-                  required
-                />
-              </div>
-              <div className="space-y-1">
-                <Label>Jam Selesai</Label>
-                <Input
-                  type="time"
-                  value={form.endTime}
-                  onChange={(e) =>
-                    setForm({ ...form, endTime: e.target.value })
-                  }
-                  required
-                />
-              </div>
-            </div>
-
+            {/* 3. Lainnya */}
             <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1">
-                <Label>Jenis Jadwal</Label>
+              <div className="space-y-1.5">
+                <Label className="text-sm">Jenis jadwal</Label>
                 <Select
                   value={form.scheduleType}
                   onValueChange={(v) =>
@@ -847,8 +978,16 @@ export function RoomSchedulingBoard({
                     })
                   }
                 >
-                  <SelectTrigger>
-                    <SelectValue />
+                  <SelectTrigger className="h-11 w-full">
+                    <SelectValue>
+                      {(v: string | null) =>
+                        v === "EXAM"
+                          ? "Ujian"
+                          : v === "ACTIVITY"
+                            ? "Kegiatan Sekolah"
+                            : "Pelajaran Rutin"
+                      }
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="CLASS">Pelajaran Rutin</SelectItem>
@@ -857,9 +996,9 @@ export function RoomSchedulingBoard({
                   </SelectContent>
                 </Select>
               </div>
-              <div className="flex items-center justify-between rounded-lg border border-border px-3 py-2 mt-5 sm:mt-0">
-                <Label htmlFor="rec-toggle" className="cursor-pointer">
-                  Berulang Mingguan
+              <div className="flex h-11 items-center justify-between self-end rounded-lg border border-border px-3">
+                <Label htmlFor="rec-toggle" className="cursor-pointer text-sm">
+                  Berulang tiap minggu
                 </Label>
                 <Switch
                   id="rec-toggle"
@@ -869,20 +1008,29 @@ export function RoomSchedulingBoard({
               </div>
             </div>
 
-            <div className="space-y-1">
-              <Label>Judul / Catatan (opsional)</Label>
+            <div className="space-y-1.5">
+              <Label className="text-sm">Catatan (opsional)</Label>
               <Input
+                className="h-11"
                 value={form.title}
                 onChange={(e) => setForm({ ...form, title: e.target.value })}
                 placeholder="Contoh: Praktikum Pemrograman Web"
               />
             </div>
 
-            <DialogFooter className="flex items-center justify-between gap-2">
+            {conflictBanner ? (
+              <div className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                <p>{conflictBanner}</p>
+              </div>
+            ) : null}
+
+            <DialogFooter className="mx-0 mb-0 flex-col-reverse gap-2 sm:flex-row sm:justify-between">
               {editing ? (
                 <Button
                   type="button"
                   variant="destructive"
+                  className="h-11 sm:h-9"
                   onClick={() => setConfirmCancelOpen(true)}
                   disabled={isPending}
                 >
@@ -890,17 +1038,18 @@ export function RoomSchedulingBoard({
                   Batalkan Jadwal
                 </Button>
               ) : (
-                <span />
+                <span className="hidden sm:block" />
               )}
-              <div className="flex gap-2">
+              <div className="flex flex-col-reverse gap-2 sm:flex-row">
                 <Button
                   type="button"
                   variant="outline"
+                  className="h-11 sm:h-9"
                   onClick={() => setModalOpen(false)}
                 >
                   Tutup
                 </Button>
-                <Button type="submit" disabled={isPending}>
+                <Button type="submit" className="h-11 sm:h-9" disabled={isPending}>
                   {isPending ? "Menyimpan..." : "Simpan Jadwal"}
                 </Button>
               </div>

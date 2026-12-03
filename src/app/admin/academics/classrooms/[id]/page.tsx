@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ClassroomStudentsManager } from "@/components/admin/classroom-students-manager";
 import { HomeroomBadge } from "@/components/shared/homeroom-badge";
+import { ClassTeachingMatrix } from "@/components/admin/class-teaching-matrix";
 
 export default async function AdminClassroomDetailPage({
   params,
@@ -16,7 +17,8 @@ export default async function AdminClassroomDetailPage({
   await requireSuperAdmin();
   const { id } = await params;
 
-  const [classroom, unassignedStudents, allClassrooms] = await Promise.all([
+  const [classroom, unassignedStudents, allClassrooms, subjects, teachers] =
+    await Promise.all([
     prisma.classroom.findUnique({
       where: { id },
       include: {
@@ -64,9 +66,38 @@ export default async function AdminClassroomDetailPage({
         gradeLevel: { select: { code: true } },
       },
     }),
+    prisma.subject.findMany({
+      where: { isActive: true },
+      orderBy: { name: "asc" },
+      select: { id: true, code: true, name: true, majorId: true },
+    }),
+    prisma.teacher.findMany({
+      where: { user: { accountStatus: "ACTIVE", deletedAt: null } },
+      select: { id: true, user: { select: { name: true } } },
+    }),
   ]);
 
   if (!classroom) notFound();
+
+  const siblingClasses = allClassrooms.filter(
+    (c) => c.id !== classroom.id && c.gradeLevel.code === classroom.gradeLevel.code
+  );
+  const teachingRows = await prisma.teacherAssignment.findMany({
+    where: {
+      isActive: true,
+      classroomId: { in: [classroom.id, ...siblingClasses.map((c) => c.id)] },
+    },
+    select: { classroomId: true, subjectId: true, teacherId: true },
+  });
+  const currentTeaching: Record<string, string> = {};
+  for (const r of teachingRows) {
+    if (r.classroomId === classroom.id && !currentTeaching[r.subjectId]) {
+      currentTeaching[r.subjectId] = r.teacherId;
+    }
+  }
+  const classSubjects = subjects.filter(
+    (x) => x.majorId === null || x.majorId === classroom.major.id
+  );
 
   const sortedStudents = [...classroom.students].sort((a, b) =>
     a.user.name.localeCompare(b.user.name, "id", { sensitivity: "base" })
@@ -154,6 +185,18 @@ export default async function AdminClassroomDetailPage({
           majorCode: c.major.code,
           gradeCode: c.gradeLevel.code,
         }))}
+      />
+
+      <ClassTeachingMatrix
+        classroomId={classroom.id}
+        classroomName={classroom.name}
+        subjects={classSubjects.map((x) => ({ id: x.id, code: x.code, name: x.name }))}
+        teachers={teachers
+          .map((t) => ({ id: t.id, name: t.user.name }))
+          .sort((a, b) => a.name.localeCompare(b.name, "id"))}
+        current={currentTeaching}
+        siblings={siblingClasses.map((c) => ({ id: c.id, name: c.name }))}
+        siblingTeachings={teachingRows.filter((r) => r.classroomId !== classroom.id)}
       />
     </div>
   );

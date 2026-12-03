@@ -9,6 +9,8 @@ import {
 } from "lucide-react";
 import { requireSuperAdmin } from "@/lib/session";
 import { getSuperAdminDashboardData } from "@/services/admin-queries";
+import { getUpdatesFeed } from "@/services/updates-feed";
+import { UpdatesFeed } from "@/components/shared/updates-feed";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -24,7 +26,10 @@ import {
 
 export default async function SuperAdminDashboardPage() {
   const { user } = await requireSuperAdmin();
-  const data = await getSuperAdminDashboardData();
+  const [data, feed] = await Promise.all([
+    getSuperAdminDashboardData(),
+    getUpdatesFeed({ role: "ADMIN", userId: user.id }),
+  ]);
   const { kpis } = data;
 
   return (
@@ -51,6 +56,8 @@ export default async function SuperAdminDashboardPage() {
           </Button>
         </div>
       </div>
+
+      <UpdatesFeed items={feed} />
 
       {/* KPI Summary Grid */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
