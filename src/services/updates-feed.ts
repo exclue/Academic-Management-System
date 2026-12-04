@@ -82,7 +82,7 @@ export async function getUpdatesFeed(
           ]
         : null; // admin: semua pengumuman
 
-  const [announcements, notifications, reports] = await Promise.all([
+  const [announcements, notifications, reports, dismissals] = await Promise.all([
     prisma.announcement.findMany({
       where: {
         isPublished: true,
@@ -106,8 +106,13 @@ export async function getUpdatesFeed(
           include: { reporter: { select: { name: true } } },
         })
       : Promise.resolve([]),
+    prisma.feedDismissal.findMany({
+      where: { userId: input.userId },
+      select: { feedKey: true },
+    }),
   ]);
 
+  const dismissedSet = new Set(dismissals.map((d) => d.feedKey));
   const items: FeedItem[] = [];
 
   for (const a of announcements) {
@@ -156,6 +161,7 @@ export async function getUpdatesFeed(
   }
 
   return items
+    .filter((item) => !dismissedSet.has(item.id))
     .sort((x, y) => y.createdAt.localeCompare(x.createdAt))
     .slice(0, limit);
 }

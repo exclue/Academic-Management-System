@@ -5,6 +5,7 @@ import { ArrowLeft, Calendar, Download } from "lucide-react";
 import { requireStudent } from "@/lib/session";
 import { prisma } from "@/lib/db";
 import { resolveEffectiveSubmissionStatus } from "@/services/student-queries";
+import { toProtectedFileUrl } from "@/lib/file-url";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -128,9 +129,11 @@ export default async function StudentAssignmentDetailPage({
                     {assignment.attachments.map((att) => (
                       <Button key={att.id} asChild variant="outline" size="sm">
                         <a
-                          href={att.fileUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
+                          href={toProtectedFileUrl(att.fileUrl, {
+                            download: true,
+                            name: att.fileName,
+                          })}
+                          download={att.fileName}
                         >
                           <Download className="mr-1.5 h-3.5 w-3.5" />
                           {att.fileName}
@@ -162,9 +165,11 @@ export default async function StudentAssignmentDetailPage({
                     {submission.files.map((f) => (
                       <Button key={f.id} asChild size="sm" variant="secondary">
                         <a
-                          href={f.fileUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
+                          href={toProtectedFileUrl(f.fileUrl, {
+                            download: true,
+                            name: f.fileName,
+                          })}
+                          download={f.fileName}
                         >
                           <Download className="mr-1.5 h-3.5 w-3.5" />
                           {f.fileName}

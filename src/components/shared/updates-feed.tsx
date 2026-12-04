@@ -18,7 +18,20 @@ import {
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { relativeTimeId } from "@/lib/relative-time";
-import { deleteNotificationAction } from "@/services/notification-actions";
+import {
+  deleteAnnouncementCompletelyAction,
+  dismissAllFeedItemsAction,
+  dismissFeedItemAction,
+} from "@/services/notification-actions";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import type { FeedCategory, FeedItem } from "@/services/updates-feed";
 
@@ -75,7 +88,7 @@ function FeedRow({
   disabled,
 }: {
   item: FeedItem;
-  onRequestDelete?: (feedId: string, notifId: string) => void;
+  onRequestDelete?: (item: FeedItem) => void;
   disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
@@ -83,7 +96,6 @@ function FeedRow({
   const Icon = meta.icon;
   const created = new Date(item.createdAt);
   const long = item.message.length > 110;
-  const isNotification = item.id.startsWith("n-");
 
   return (
     <li className="py-3 first:pt-0 last:pb-0">
@@ -149,11 +161,11 @@ function FeedRow({
                 Buka
               </Link>
             ) : null}
-            {isNotification && onRequestDelete ? (
+            {onRequestDelete ? (
               <button
                 type="button"
                 disabled={disabled}
-                onClick={() => onRequestDelete(item.id, item.id.slice(2))}
+                onClick={() => onRequestDelete(item)}
                 className="inline-flex items-center gap-1 text-muted-foreground hover:text-destructive"
               >
                 <Trash2 className="h-3 w-3" />
@@ -170,18 +182,18 @@ function FeedRow({
 export function UpdatesFeed({
   items,
   title = "Pembaruan",
+  isAdmin = false,
 }: {
   items: FeedItem[];
   title?: string;
+  isAdmin?: boolean;
 }) {
   const router = useRouter();
   const [hiddenIds, setHiddenIds] = useState<Set<string>>(new Set());
   const [active, setActive] = useState<FeedCategory | "ALL">("ALL");
   const [shown, setShown] = useState(PAGE);
-  const [pendingDelete, setPendingDelete] = useState<{
-    feedId: string;
-    notifId: string;
-  } | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<FeedItem | null>(null);
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [isPending, startTransition] = useTransition();
 
   const list = useMemo(
@@ -197,23 +209,66 @@ export function UpdatesFeed({
   const newCount = list.filter((i) => i.isNew).length;
   const visible = list.filter((i) => active === "ALL" || i.category === active);
 
-  function handleDeleteNotification() {
-    if (!pendingDelete) return;
-    const target = pendingDelete;
-    setHiddenIds((prev) => new Set(prev).add(target.feedId));
+  function handleDismissItem(item: FeedItem) {
+    setHiddenIds((prev) => new Set(prev).add(item.id));
     setPendingDelete(null);
     startTransition(async () => {
-      const res = await deleteNotificationAction(target.notifId);
+      const res = await dismissFeedItemAction(item.id);
       if (!res.success) {
         setHiddenIds((prev) => {
           const next = new Set(prev);
-          next.delete(target.feedId);
+          next.delete(item.id);
           return next;
         });
-        toast.error(res.error ?? "Gagal menghapus notifikasi");
+        toast.error(res.error ?? "Gagal menghapus pemberitahuan");
         return;
       }
-      toast.success("Notifikasi dihapus");
+      toast.success("Pemberitahuan dihapus dari dashboard");
+      router.refresh();
+    });
+  }
+
+  function handleDeleteAnnouncementForever(item: FeedItem) {
+    if (!item.id.startsWith("a-")) return;
+    setHiddenIds((prev) => new Set(prev).add(item.id));
+    setPendingDelete(null);
+    startTransition(async () => {
+      const res = await deleteAnnouncementCompletelyAction(item.id.slice(2));
+      if (!res.success) {
+        setHiddenIds((prev) => {
+          const next = new Set(prev);
+          next.delete(item.id);
+          return next;
+        });
+        toast.error(res.error ?? "Gagal menghapus pengumuman");
+        return;
+      }
+      toast.success("Pengumuman dihapus permanen");
+      router.refresh();
+    });
+  }
+
+  function handleClearAll() {
+    const targetIds = visible.map((i) => i.id);
+    if (targetIds.length === 0) return;
+    setHiddenIds((prev) => {
+      const next = new Set(prev);
+      for (const id of targetIds) next.add(id);
+      return next;
+    });
+    setConfirmClearAll(false);
+    startTransition(async () => {
+      const res = await dismissAllFeedItemsAction(targetIds);
+      if (!res.success) {
+        setHiddenIds((prev) => {
+          const next = new Set(prev);
+          for (const id of targetIds) next.delete(id);
+          return next;
+        });
+        toast.error(res.error ?? "Gagal membersihkan pemberitahuan");
+        return;
+      }
+      toast.success(`${targetIds.length} pemberitahuan dibersihkan`);
       router.refresh();
     });
   }
@@ -230,6 +285,19 @@ export function UpdatesFeed({
             </span>
           ) : null}
         </div>
+        {visible.length > 0 ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={isPending}
+            onClick={() => setConfirmClearAll(true)}
+            className="h-8 text-xs text-muted-foreground hover:text-destructive"
+          >
+            <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+            Bersihkan ({visible.length})
+          </Button>
+        ) : null}
       </div>
 
       <div className="-mx-1 mt-3 flex gap-2 overflow-x-auto px-1 pb-1">
@@ -271,9 +339,7 @@ export function UpdatesFeed({
                 key={item.id}
                 item={item}
                 disabled={isPending}
-                onRequestDelete={(feedId, notifId) =>
-                  setPendingDelete({ feedId, notifId })
-                }
+                onRequestDelete={(target) => setPendingDelete(target)}
               />
             ))}
           </ul>
@@ -290,13 +356,61 @@ export function UpdatesFeed({
         </>
       )}
 
+      {isAdmin && pendingDelete?.id.startsWith("a-") ? (
+        <Dialog
+          open={Boolean(pendingDelete)}
+          onOpenChange={(o) => !o && setPendingDelete(null)}
+        >
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Hapus pengumuman &ldquo;{pendingDelete.title}&rdquo;?</DialogTitle>
+              <DialogDescription>
+                Pilih apakah pengumuman ini hanya disembunyikan dari dashboard Anda
+                atau dihapus permanen untuk seluruh sekolah.
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter className="flex-col gap-2 sm:flex-col">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={isPending}
+                onClick={() => handleDismissItem(pendingDelete)}
+              >
+                Hapus dari Dashboard Saya Saja
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                disabled={isPending}
+                onClick={() => handleDeleteAnnouncementForever(pendingDelete)}
+              >
+                Hapus Pengumuman Permanen (Semua Akun)
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      ) : (
+        <ConfirmDialog
+          open={Boolean(pendingDelete)}
+          onOpenChange={(o) => !o && setPendingDelete(null)}
+          title="Apakah kamu yakin ingin menghapus pemberitahuan ini?"
+          description="Pemberitahuan akan dihapus dari daftar Pembaruan Anda."
+          confirmLabel="Ya, Hapus"
+          loading={isPending}
+          onConfirm={() => {
+            if (pendingDelete) handleDismissItem(pendingDelete);
+          }}
+        />
+      )}
+
       <ConfirmDialog
-        open={Boolean(pendingDelete)}
-        onOpenChange={(o) => !o && setPendingDelete(null)}
-        title="Apakah kamu yakin ingin menghapus notifikasi ini?"
-        description="Notifikasi akan dihapus secara permanen."
-        confirmLabel="Ya, Hapus"
-        onConfirm={handleDeleteNotification}
+        open={confirmClearAll}
+        onOpenChange={setConfirmClearAll}
+        title={`Apakah kamu yakin ingin membersihkan ${visible.length} pemberitahuan?`}
+        description="Seluruh notifikasi/pemberitahuan di tampilan ini akan dibersihkan dari dashboard Anda."
+        confirmLabel="Ya, Bersihkan"
+        loading={isPending}
+        onConfirm={handleClearAll}
       />
     </section>
   );

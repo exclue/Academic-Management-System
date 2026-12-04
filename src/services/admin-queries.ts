@@ -24,7 +24,9 @@ export async function getSuperAdminDashboardData() {
       where: { role: "TEACHER", accountStatus: "ACTIVE", deletedAt: null },
     }),
     prisma.teacherRegistration.count({ where: { status: "PENDING" } }),
-    prisma.classroom.count({ where: { isActive: true } }),
+    prisma.classroom.count({
+      where: { isActive: true, academicYear: { isCurrent: true } },
+    }),
     prisma.subject.count({ where: { isActive: true } }),
     prisma.major.count({ where: { isActive: true } }),
     prisma.assignment.count({ where: { status: "PUBLISHED" } }),
@@ -44,7 +46,13 @@ export async function getSuperAdminDashboardData() {
       },
     }),
     prisma.schoolRoom.findMany({ select: { status: true } }),
-    prisma.roomSchedule.count({ where: { status: "ACTIVE" } }),
+    prisma.roomSchedule.count({
+      where: {
+        status: "ACTIVE",
+        semester: { isCurrent: true },
+        classroom: { isActive: true, academicYear: { isCurrent: true } },
+      },
+    }),
     prisma.activityLog.findMany({
       orderBy: { createdAt: "desc" },
       take: 8,

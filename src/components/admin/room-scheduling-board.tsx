@@ -277,12 +277,14 @@ function BulkScheduleDialog({
   const [grid, setGrid] = useState<Record<string, string>>({});
   const [skipped, setSkipped] = useState<string[]>([]);
 
-  const classSubjects = useMemo(() => {
+  const { assignedSubjects, otherSubjects } = useMemo(() => {
     const ids = new Set(
       teachings.filter((t) => t.classroomId === classroomId).map((t) => t.subjectId)
     );
-    const matched = subjects.filter((x) => ids.has(x.id));
-    return matched.length > 0 ? matched : subjects;
+    return {
+      assignedSubjects: subjects.filter((x) => ids.has(x.id)),
+      otherSubjects: subjects.filter((x) => !ids.has(x.id)),
+    };
   }, [teachings, subjects, classroomId]);
 
   // Jadwal aktif kelas ini (sudah terisi, tidak bisa ditimpa dari sini)
@@ -450,11 +452,32 @@ function BulkScheduleDialog({
                             className="h-9 w-full rounded-md border border-input bg-background px-1.5 text-xs"
                           >
                             <option value="">—</option>
-                            {classSubjects.map((sub) => (
-                              <option key={sub.id} value={sub.id}>
-                                {sub.name}
-                              </option>
-                            ))}
+                            {assignedSubjects.length > 0 ? (
+                              <>
+                                <optgroup label="Ditugaskan di kelas ini">
+                                  {assignedSubjects.map((sub) => (
+                                    <option key={sub.id} value={sub.id}>
+                                      {sub.name}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                                {otherSubjects.length > 0 ? (
+                                  <optgroup label="Mata pelajaran lainnya">
+                                    {otherSubjects.map((sub) => (
+                                      <option key={sub.id} value={sub.id}>
+                                        {sub.name}
+                                      </option>
+                                    ))}
+                                  </optgroup>
+                                ) : null}
+                              </>
+                            ) : (
+                              otherSubjects.map((sub) => (
+                                <option key={sub.id} value={sub.id}>
+                                  {sub.name}
+                                </option>
+                              ))
+                            )}
                           </select>
                         )}
                       </td>
@@ -541,15 +564,20 @@ export function RoomSchedulingBoard({
     scheduleType: "CLASS" as "CLASS" | "EXAM" | "ACTIVITY",
   });
 
-  // Mapel yang diajarkan di kelas terpilih; kalau belum ada penugasan, tampilkan semua mapel
+  // Selalu tampilkan SEMUA mapel aktif; mapel yang sudah punya penugasan guru di kelas terpilih ditaruh paling atas
   const classSubjects = useMemo(() => {
     const ids = new Set(
       teachings
         .filter((t) => t.classroomId === form.classroomId)
         .map((t) => t.subjectId)
     );
-    const matched = subjects.filter((x) => ids.has(x.id));
-    return { list: matched.length > 0 ? matched : subjects, hasAssignments: matched.length > 0 };
+    const assigned = subjects.filter((x) => ids.has(x.id));
+    const others = subjects.filter((x) => !ids.has(x.id));
+    return {
+      assigned,
+      others,
+      hasAssignments: assigned.length > 0,
+    };
   }, [teachings, subjects, form.classroomId]);
 
   const teachersForPick = useMemo(() => {
@@ -1211,7 +1239,12 @@ export function RoomSchedulingBoard({
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="NONE">Umum / Kegiatan</SelectItem>
-                      {classSubjects.list.map((x) => (
+                      {classSubjects.assigned.map((x) => (
+                        <SelectItem key={x.id} value={x.id}>
+                          {x.name} · ditugaskan
+                        </SelectItem>
+                      ))}
+                      {classSubjects.others.map((x) => (
                         <SelectItem key={x.id} value={x.id}>
                           {x.name}
                         </SelectItem>
@@ -1220,8 +1253,8 @@ export function RoomSchedulingBoard({
                   </Select>
                   {!classSubjects.hasAssignments ? (
                     <p className="text-xs text-amber-600">
-                      Kelas ini belum punya penugasan guru. Atur di halaman
-                      kelas agar guru terisi otomatis.
+                      Kelas ini belum punya penugasan guru. Pilih guru secara
+                      manual atau atur di halaman kelas.
                     </p>
                   ) : null}
                 </div>

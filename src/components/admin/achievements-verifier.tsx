@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { verifyAchievementAction } from "@/services/admin-actions";
+import { toProtectedFileUrl } from "@/lib/file-url";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -134,9 +135,11 @@ export function AchievementsVerifier({
                   {a.files.map((f) => (
                     <Button key={f.id} asChild variant="outline" size="sm">
                       <a
-                        href={f.fileUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
+                        href={toProtectedFileUrl(f.fileUrl, {
+                          download: true,
+                          name: f.fileName,
+                        })}
+                        download={f.fileName}
                       >
                         <ExternalLink className="mr-1.5 h-3.5 w-3.5" />
                         {f.fileName}

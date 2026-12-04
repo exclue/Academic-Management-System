@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Camera, Loader2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { updateProfilePhotoAction } from "@/services/profile-actions";
+import { toProtectedFileUrl } from "@/lib/file-url";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -102,7 +103,9 @@ export function ProfilePhotoUploader({
       </CardHeader>
       <CardContent className="flex flex-col gap-4 sm:flex-row sm:items-center">
         <Avatar className="h-20 w-20 border border-border">
-          {previewUrl ? <AvatarImage src={previewUrl} alt={name} /> : null}
+          {previewUrl ? (
+            <AvatarImage src={toProtectedFileUrl(previewUrl)} alt={name} />
+          ) : null}
           <AvatarFallback className="bg-primary/15 text-primary text-lg font-semibold">
             {getInitials(name)}
           </AvatarFallback>

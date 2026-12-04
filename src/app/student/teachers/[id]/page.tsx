@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { ArrowLeft, ShieldCheck } from "lucide-react";
 import { requireStudent } from "@/lib/session";
 import { prisma } from "@/lib/db";
+import { toProtectedFileUrl } from "@/lib/file-url";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -44,16 +45,40 @@ export default async function StudentViewTeacherProfilePage({
 
   if (!teachesStudent && !homeroomMatch) notFound();
 
-  const teacher = await prisma.teacher.findUnique({
-    where: { id },
-    include: {
-      user: { select: { name: true, email: true, image: true } },
-      teacherAssignments: {
-        where: { classroomId: student.classroomId, isActive: true },
-        include: { subject: { select: { name: true } } },
-      },
-    },
+  const currentSemester = await prisma.semester.findFirst({
+    where: { isCurrent: true },
+    select: { id: true },
   });
+
+  const [teacher, teacherSchedules] = await Promise.all([
+    prisma.teacher.findUnique({
+      where: { id },
+      include: {
+        user: { select: { name: true, email: true, image: true } },
+        teacherAssignments: {
+          where: {
+            classroomId: student.classroomId,
+            isActive: true,
+            academicYear: { isCurrent: true },
+          },
+          include: { subject: { select: { name: true } } },
+        },
+      },
+    }),
+    prisma.roomSchedule.findMany({
+      where: {
+        classroomId: student.classroomId,
+        teacherId: id,
+        status: "ACTIVE",
+        ...(currentSemester ? { semesterId: currentSemester.id } : {}),
+      },
+      include: {
+        room: { select: { name: true } },
+        subject: { select: { name: true } },
+      },
+      orderBy: [{ dayOfWeek: "asc" }, { startMinutes: "asc" }],
+    }),
+  ]);
 
   if (!teacher) notFound();
 
@@ -72,7 +97,10 @@ export default async function StudentViewTeacherProfilePage({
         <CardHeader className="flex flex-row items-center gap-4">
           <Avatar className="h-14 w-14 border border-border">
             {teacher.user.image ? (
-              <AvatarImage src={teacher.user.image} alt={teacher.user.name} />
+              <AvatarImage
+                src={toProtectedFileUrl(teacher.user.image)}
+                alt={teacher.user.name}
+              />
             ) : null}
             <AvatarFallback className="bg-primary/15 text-primary font-semibold">
               {teacher.user.name
@@ -122,6 +150,34 @@ export default async function StudentViewTeacherProfilePage({
               <span className="text-muted-foreground">Pengalaman: </span>
               {teacher.yearsExperience} tahun
             </p>
+          ) : null}
+          {teacherSchedules.length > 0 ? (
+            <div className="border-t border-border pt-3">
+              <p className="text-xs font-semibold uppercase text-muted-foreground">
+                Jadwal di Kelas Anda
+              </p>
+              <div className="mt-2 space-y-1.5">
+                {teacherSchedules.map((sc) => {
+                  const dayName =
+                    ["", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"][
+                      sc.dayOfWeek
+                    ] ?? `Hari ${sc.dayOfWeek}`;
+                  return (
+                    <div
+                      key={sc.id}
+                      className="flex items-center justify-between rounded-md border border-border px-3 py-1.5 text-xs"
+                    >
+                      <span>
+                        {dayName} · {sc.subject?.name ?? sc.title ?? "Mengajar"} ({sc.room.name})
+                      </span>
+                      <span className="font-mono font-semibold text-primary">
+                        {sc.startTime}–{sc.endTime}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
           ) : null}
           {teacher.bio ? (
             <div className="border-t border-border pt-3">

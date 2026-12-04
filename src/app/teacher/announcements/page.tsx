@@ -7,11 +7,20 @@ export default async function TeacherAnnouncementsPage() {
 
   const [taught, homeroomClasses, announcements] = await Promise.all([
     prisma.teacherAssignment.findMany({
-      where: { teacherId: teacher.id, isActive: true },
+      where: {
+        teacherId: teacher.id,
+        isActive: true,
+        academicYear: { isCurrent: true },
+        classroom: { isActive: true },
+      },
       include: { classroom: { select: { id: true, name: true } } },
     }),
     prisma.classroom.findMany({
-      where: { homeroomTeacherId: teacher.id, isActive: true },
+      where: {
+        homeroomTeacherId: teacher.id,
+        isActive: true,
+        academicYear: { isCurrent: true },
+      },
       select: { id: true, name: true },
     }),
     prisma.announcement.findMany({

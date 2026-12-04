@@ -1,5 +1,7 @@
 "use client";
 
+import { toProtectedFileUrl } from "@/lib/file-url";
+
 export interface SingleReportExportData {
   id: string;
   title: string;
@@ -206,7 +208,9 @@ export async function exportSingleReportToPdf(report: SingleReportExportData) {
   }
 
   if (report.attachmentUrl) {
-    const imgData = await fetchImageAsDataUrl(report.attachmentUrl);
+    const imgData = await fetchImageAsDataUrl(
+      toProtectedFileUrl(report.attachmentUrl)
+    );
     if (imgData) {
       if (cursorY > 195) {
         doc.addPage();
@@ -227,7 +231,9 @@ export async function exportSingleReportToPdf(report: SingleReportExportData) {
 export async function exportSingleReportToWord(report: SingleReportExportData) {
   let embeddedImgTag = "";
   if (report.attachmentUrl) {
-    const imgData = await fetchImageAsDataUrl(report.attachmentUrl);
+    const imgData = await fetchImageAsDataUrl(
+      toProtectedFileUrl(report.attachmentUrl)
+    );
     if (imgData) {
       embeddedImgTag = `<p><strong>Lampiran Foto Bukti:</strong></p><p><img src="${imgData.dataUrl}" style="max-width:460px;height:auto;border:1px solid #ccc;" /></p>`;
     } else {

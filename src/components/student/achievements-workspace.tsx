@@ -8,6 +8,7 @@ import {
   deleteAchievementAction,
   saveAchievementAction,
 } from "@/services/student-actions";
+import { toProtectedFileUrl } from "@/lib/file-url";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -251,12 +252,14 @@ export function AchievementsWorkspace({
                 <div className="border-t border-border pt-3">
                   <Button asChild size="sm" variant="outline">
                     <a
-                      href={a.files[0]!.fileUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
+                      href={toProtectedFileUrl(a.files[0]!.fileUrl, {
+                        download: true,
+                        name: a.files[0]!.fileName,
+                      })}
+                      download={a.files[0]!.fileName}
                     >
                       <ExternalLink className="mr-1.5 h-3.5 w-3.5" />
-                      Lihat Sertifikat / Bukti
+                      Unduh Sertifikat / Bukti
                     </a>
                   </Button>
                 </div>

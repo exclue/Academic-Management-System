@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { submitSchoolReportAction } from "@/services/report-actions";
+import { toProtectedFileUrl } from "@/lib/file-url";
 import {
   exportSingleReportToPdf,
   exportSingleReportToWord,
@@ -238,7 +239,7 @@ export function SchoolReportPortal({
                   <div className="rounded-lg border border-border bg-background p-2">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
-                      src={attachmentUrl}
+                      src={toProtectedFileUrl(attachmentUrl)}
                       alt="Pratinjau foto bukti laporan"
                       className="max-h-36 w-full rounded object-contain"
                     />
@@ -363,17 +364,19 @@ export function SchoolReportPortal({
                   {r.attachmentUrl ? (
                     <div className="space-y-1.5">
                       <a
-                        href={r.attachmentUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
+                        href={toProtectedFileUrl(r.attachmentUrl, {
+                          download: true,
+                          name: r.attachmentName ?? "foto-bukti-laporan",
+                        })}
+                        download={r.attachmentName ?? "foto-bukti-laporan"}
                         className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
                       >
                         <ExternalLink className="h-3 w-3" />
-                        {r.attachmentName ?? "Lihat Foto Bukti"}
+                        {r.attachmentName ?? "Unduh Foto Bukti"}
                       </a>
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
-                        src={r.attachmentUrl}
+                        src={toProtectedFileUrl(r.attachmentUrl)}
                         alt={r.attachmentName ?? "Foto bukti laporan"}
                         className="max-h-44 rounded-lg border border-border object-contain bg-muted/20"
                       />

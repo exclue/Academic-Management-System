@@ -57,7 +57,7 @@ export default async function SuperAdminDashboardPage() {
         </div>
       </div>
 
-      <UpdatesFeed items={feed} />
+      <UpdatesFeed items={feed} isAdmin />
 
       {/* KPI Summary Grid */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">

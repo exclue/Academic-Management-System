@@ -28,7 +28,11 @@ export default async function StudentProfilePage() {
     }),
     student.classroomId
       ? prisma.teacherAssignment.findMany({
-          where: { classroomId: student.classroomId, isActive: true },
+          where: {
+            classroomId: student.classroomId,
+            isActive: true,
+            academicYear: { isCurrent: true },
+          },
           include: {
             teacher: { include: { user: { select: { name: true } } } },
             subject: { select: { name: true } },

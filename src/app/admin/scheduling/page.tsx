@@ -9,8 +9,12 @@ import {
 export default async function AdminRoomSchedulingPage() {
   await requireSuperAdmin();
 
+  const currentSemester = await prisma.semester.findFirst({
+    where: { isCurrent: true },
+    select: { id: true },
+  });
+
   const [
-    currentSemester,
     rooms,
     classrooms,
     subjects,
@@ -19,7 +23,6 @@ export default async function AdminRoomSchedulingPage() {
     historyLogs,
     teachings,
   ] = await Promise.all([
-    prisma.semester.findFirst({ where: { isCurrent: true } }),
     prisma.schoolRoom.findMany({
       orderBy: [{ floor: "asc" }, { code: "asc" }],
     }),
@@ -38,7 +41,11 @@ export default async function AdminRoomSchedulingPage() {
       include: { user: { select: { name: true } } },
     }),
     prisma.roomSchedule.findMany({
-      where: { status: "ACTIVE" },
+      where: {
+        status: "ACTIVE",
+        ...(currentSemester ? { semesterId: currentSemester.id } : {}),
+        classroom: { isActive: true, academicYear: { isCurrent: true } },
+      },
       include: {
         room: { select: { name: true } },
         classroom: { select: { name: true } },
@@ -55,6 +62,7 @@ export default async function AdminRoomSchedulingPage() {
     prisma.teacherAssignment.findMany({
       where: {
         isActive: true,
+        academicYear: { isCurrent: true },
         classroom: { isActive: true, academicYear: { isCurrent: true } },
         subject: { isActive: true },
       },

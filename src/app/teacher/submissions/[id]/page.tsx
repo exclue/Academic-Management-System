@@ -4,6 +4,7 @@ import { format } from "date-fns";
 import { ArrowLeft, Download, History } from "lucide-react";
 import { requireTeacher } from "@/lib/session";
 import { prisma } from "@/lib/db";
+import { toProtectedFileUrl } from "@/lib/file-url";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -93,9 +94,11 @@ export default async function TeacherSubmissionDetailPage({
                     {submission.files.map((f) => (
                       <Button key={f.id} asChild variant="outline" size="sm">
                         <a
-                          href={f.fileUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
+                          href={toProtectedFileUrl(f.fileUrl, {
+                            download: true,
+                            name: f.fileName,
+                          })}
+                          download={f.fileName}
                         >
                           <Download className="mr-1.5 h-3.5 w-3.5" />
                           {f.fileName}

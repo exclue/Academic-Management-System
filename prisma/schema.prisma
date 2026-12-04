@@ -205,6 +205,7 @@ model User {
   scheduleHistoryLogs  RoomScheduleHistory[]
   submittedReports     SchoolReport[]        @relation("SchoolReportReporter")
   respondedReports     SchoolReport[]        @relation("SchoolReportResponder")
+  feedDismissals       FeedDismissal[]
 
   @@index([role, accountStatus])
   @@index([deletedAt])
@@ -806,6 +807,18 @@ model Notification {
   @@unique([userId, dedupeKey])
   @@index([userId, isRead, createdAt])
   @@map("notifications")
+}
+
+model FeedDismissal {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  feedKey   String
+  createdAt DateTime @default(now())
+
+  @@unique([userId, feedKey])
+  @@index([userId])
+  @@map("feed_dismissals")
 }
 
 model ActivityLog {

@@ -82,6 +82,11 @@ export default async function AdminAcademicYearsPage() {
 
   const current = years.find((y) => y.isCurrent) ?? years[0];
   const existingNames = new Set(years.map((y) => y.name));
+  const currentSem = current?.semesters.find((s) => s.isCurrent);
+  const canRecoverToRealTime =
+    existingNames.has(realPeriod.academicYearName) &&
+    (current?.name !== realPeriod.academicYearName ||
+      currentSem?.number !== realPeriod.semesterNumber);
 
   return (
     <AcademicYearsManager
@@ -89,34 +94,45 @@ export default async function AdminAcademicYearsPage() {
         nowIso: now.toISOString(),
         academicYearName: realPeriod.academicYearName,
         semesterLabel: realPeriod.semesterLabel,
+        canRecoverToRealTime,
       }}
-      years={years.map((y) => ({
-        id: y.id,
-        name: y.name,
-        startDate: y.startDate.toISOString(),
-        endDate: y.endDate.toISOString(),
-        isCurrent: y.isCurrent,
-        promotionApplied: y.promotionApplied,
-        semesters: y.semesters.map((s) => {
-          const check = validateSemesterActivationTime(
-            {
-              startDate: s.startDate,
-              label: s.name,
-              academicYearName: y.name,
-              endYear: y.endDate.getFullYear(),
-            },
-            now
-          );
-          return {
-            id: s.id,
-            name: s.name,
-            number: s.number,
-            isCurrent: s.isCurrent,
-            startDate: s.startDate.toISOString(),
-            lockReason: check.valid ? null : check.error,
-          };
-        }),
-      }))}
+      years={years.map((y) => {
+        const isPastYear =
+          y.endDate.getFullYear() < realPeriod.maxAllowedEndYear ||
+          Boolean(current && y.startDate < current.startDate);
+        return {
+          id: y.id,
+          name: y.name,
+          startDate: y.startDate.toISOString(),
+          endDate: y.endDate.toISOString(),
+          isCurrent: y.isCurrent,
+          promotionApplied: y.promotionApplied,
+          semesters: y.semesters.map((s) => {
+            const check = isPastYear
+              ? {
+                  valid: false as const,
+                  error: `Tahun ajaran ${y.name} sudah lewat dan tidak dapat dibuka kembali.`,
+                }
+              : validateSemesterActivationTime(
+                  {
+                    startDate: s.startDate,
+                    label: s.name,
+                    academicYearName: y.name,
+                    endYear: y.endDate.getFullYear(),
+                  },
+                  now
+                );
+            return {
+              id: s.id,
+              name: s.name,
+              number: s.number,
+              isCurrent: s.isCurrent,
+              startDate: s.startDate.toISOString(),
+              lockReason: check.valid ? null : check.error,
+            };
+          }),
+        };
+      })}
       grades={grades.map((g) => ({ id: g.id, code: g.code, order: g.order }))}
       sourceClasses={classes.map((c) => ({
         id: c.id,

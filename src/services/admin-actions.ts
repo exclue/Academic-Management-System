@@ -7,6 +7,7 @@ import { requireSuperAdmin } from "@/lib/session";
 import { logActivity } from "@/lib/audit";
 import { nextClassroomName, nextGrade } from "@/lib/year-rollover";
 import {
+  getRealTimeAcademicPeriod,
   validateAcademicYearTimeWindow,
   validateSemesterActivationTime,
 } from "@/lib/academic-calendar";
@@ -1760,18 +1761,38 @@ export async function setActiveSemesterAction(
   semesterId: string
 ): Promise<ActionResult> {
   const { user: admin } = await requireSuperAdmin();
-  const sem = await prisma.semester.findUnique({
-    where: { id: semesterId },
-    include: { academicYear: true },
-  });
+  const [sem, activeYear] = await Promise.all([
+    prisma.semester.findUnique({
+      where: { id: semesterId },
+      include: { academicYear: true },
+    }),
+    prisma.academicYear.findFirst({ where: { isCurrent: true } }),
+  ]);
   if (!sem) return { success: false, error: "Semester tidak ditemukan" };
 
-  const timeCheck = validateSemesterActivationTime({
-    startDate: sem.startDate,
-    label: sem.name,
-    academicYearName: sem.academicYear.name,
-    endYear: sem.academicYear.endDate.getFullYear(),
-  });
+  const now = new Date();
+  const realPeriod = getRealTimeAcademicPeriod(now);
+
+  // Larang mundur ke tahun ajaran yang sudah selesai / tahun sebelumnya
+  if (
+    sem.academicYear.endDate.getFullYear() < realPeriod.maxAllowedEndYear ||
+    (activeYear && sem.academicYear.startDate < activeYear.startDate)
+  ) {
+    return {
+      success: false,
+      error: `Tidak dapat kembali ke tahun ajaran sebelumnya (${sem.academicYear.name}). Gunakan tombol "Pulihkan ke Periode Sekarang" bila salah pilih tahun.`,
+    };
+  }
+
+  const timeCheck = validateSemesterActivationTime(
+    {
+      startDate: sem.startDate,
+      label: sem.name,
+      academicYearName: sem.academicYear.name,
+      endYear: sem.academicYear.endDate.getFullYear(),
+    },
+    now
+  );
   if (!timeCheck.valid) {
     return { success: false, error: timeCheck.error };
   }
@@ -1807,11 +1828,90 @@ export async function setActiveSemesterAction(
     "/admin/dashboard",
     "/teacher/dashboard",
     "/teacher/classes",
+    "/teacher/schedule",
     "/student/dashboard",
+    "/student/schedule",
   ]) {
     revalidatePath(path);
   }
   return { success: true };
+}
+
+/**
+ * Pengaman jika admin tidak sengaja salah mengaktifkan/membuat tahun ajaran di luar periode berjalan:
+ * mengembalikan status aktif ke tahun ajaran & semester berjalan sesuai waktu server.
+ */
+export async function recoverCurrentAcademicPeriodAction(): Promise<
+  ActionResult<{ academicYearName: string; semesterName: string }>
+> {
+  const { user: admin } = await requireSuperAdmin();
+  const realPeriod = getRealTimeAcademicPeriod(new Date());
+
+  const targetYear = await prisma.academicYear.findUnique({
+    where: { name: realPeriod.academicYearName },
+    include: { semesters: { orderBy: { number: "asc" } } },
+  });
+  if (!targetYear) {
+    return {
+      success: false,
+      error: `Tahun ajaran berjalan (${realPeriod.academicYearName}) belum terdaftar.`,
+    };
+  }
+
+  const targetSem =
+    targetYear.semesters.find((s) => s.number === realPeriod.semesterNumber) ??
+    targetYear.semesters[0];
+  if (!targetSem) {
+    return {
+      success: false,
+      error: `Semester pada ${targetYear.name} tidak ditemukan.`,
+    };
+  }
+
+  await prisma.$transaction(async (tx) => {
+    await tx.academicYear.updateMany({ data: { isCurrent: false } });
+    await tx.semester.updateMany({ data: { isCurrent: false } });
+    await tx.academicYear.update({
+      where: { id: targetYear.id },
+      data: { isCurrent: true },
+    });
+    await tx.semester.update({
+      where: { id: targetSem.id },
+      data: { isCurrent: true },
+    });
+  });
+
+  await logActivity({
+    actorId: admin.id,
+    action: "ACADEMIC_PERIOD_RECOVERED",
+    entityType: "AcademicYear",
+    entityId: targetYear.id,
+    summary: `Memulihkan periode aktif ke waktu nyata: ${targetYear.name} Semester ${targetSem.name}.`,
+  });
+
+  for (const path of [
+    "/admin/academic-years",
+    "/admin/academics",
+    "/admin/teachers",
+    "/admin/students",
+    "/admin/scheduling",
+    "/admin/settings",
+    "/admin/dashboard",
+    "/teacher/dashboard",
+    "/teacher/classes",
+    "/teacher/schedule",
+    "/student/dashboard",
+    "/student/schedule",
+  ]) {
+    revalidatePath(path);
+  }
+  return {
+    success: true,
+    data: {
+      academicYearName: targetYear.name,
+      semesterName: targetSem.name,
+    },
+  };
 }
 
 export async function applyPromotionBatchAction(params: {
@@ -2325,6 +2425,45 @@ export async function saveRoomScheduleAction(
         );
       }
 
+      // Resolve teacherId otomatis dari penugasan kelas jika mapel dipilih
+      let effectiveTeacherId = d.teacherId || null;
+      if (!effectiveTeacherId && d.subjectId) {
+        const assignment = await tx.teacherAssignment.findFirst({
+          where: {
+            classroomId: d.classroomId,
+            subjectId: d.subjectId,
+            isActive: true,
+            academicYear: { isCurrent: true },
+          },
+          select: { teacherId: true },
+        });
+        effectiveTeacherId = assignment?.teacherId ?? null;
+      }
+
+      // 3. Teacher conflict check (same teacher, same dayOfWeek, overlapping time)
+      if (effectiveTeacherId) {
+        const teacherConflict = await tx.roomSchedule.findFirst({
+          where: {
+            status: "ACTIVE",
+            semesterId: d.semesterId,
+            teacherId: effectiveTeacherId,
+            dayOfWeek: d.dayOfWeek,
+            ...(scheduleId ? { id: { not: scheduleId } } : {}),
+            startMinutes: { lt: endMinutes },
+            endMinutes: { gt: startMinutes },
+          },
+          include: {
+            classroom: { select: { name: true } },
+            room: { select: { name: true } },
+          },
+        });
+        if (teacherConflict) {
+          throw new Error(
+            `Konflik guru: Guru pengajar sudah dijadwalkan di kelas ${teacherConflict.classroom.name} (${teacherConflict.room.name}) pada ${teacherConflict.startTime}–${teacherConflict.endTime}.`
+          );
+        }
+      }
+
       if (scheduleId) {
         const updated = await tx.roomSchedule.update({
           where: { id: scheduleId },
@@ -2332,7 +2471,7 @@ export async function saveRoomScheduleAction(
             roomId: d.roomId,
             classroomId: d.classroomId,
             subjectId: d.subjectId || null,
-            teacherId: d.teacherId || null,
+            teacherId: effectiveTeacherId,
             semesterId: d.semesterId,
             title: d.title || null,
             scheduleDate: new Date(d.scheduleDate),
@@ -2361,7 +2500,7 @@ export async function saveRoomScheduleAction(
           roomId: d.roomId,
           classroomId: d.classroomId,
           subjectId: d.subjectId || null,
-          teacherId: d.teacherId || null,
+          teacherId: effectiveTeacherId,
           semesterId: d.semesterId,
           title: d.title || null,
           scheduleDate: new Date(d.scheduleDate),
@@ -2387,6 +2526,72 @@ export async function saveRoomScheduleAction(
       return created;
     });
 
+    // Kirim notifikasi ke guru & siswa kelas terkait agar jadwal langsung terintegrasi
+    const [classroomInfo, subjectInfo, teacherInfo, classStudents] =
+      await Promise.all([
+        prisma.classroom.findUnique({
+          where: { id: d.classroomId },
+          select: { name: true },
+        }),
+        d.subjectId
+          ? prisma.subject.findUnique({
+              where: { id: d.subjectId },
+              select: { name: true },
+            })
+          : Promise.resolve(null),
+        result.teacherId
+          ? prisma.teacher.findUnique({
+              where: { id: result.teacherId },
+              select: { userId: true },
+            })
+          : Promise.resolve(null),
+        prisma.student.findMany({
+          where: {
+            classroomId: d.classroomId,
+            status: "ACTIVE",
+            user: { deletedAt: null },
+          },
+          select: { userId: true },
+        }),
+      ]);
+
+    const dayLabel = ["", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"][
+      d.dayOfWeek
+    ] ?? `Hari ${d.dayOfWeek}`;
+    const subjectLabel = subjectInfo?.name ?? d.title ?? "Pelajaran";
+    const notifTitle = scheduleId
+      ? `Jadwal ${classroomInfo?.name ?? "Kelas"} Diperbarui`
+      : `Jadwal Baru ${classroomInfo?.name ?? "Kelas"}`;
+    const notifMsg = `${subjectLabel} · ${dayLabel}, ${d.startTime}–${d.endTime} di ${room.name}.`;
+
+    const notifRows: {
+      userId: string;
+      type: "SCHEDULE_CHANGE";
+      title: string;
+      message: string;
+      link: string;
+    }[] = classStudents.map((st) => ({
+      userId: st.userId,
+      type: "SCHEDULE_CHANGE" as const,
+      title: notifTitle,
+      message: notifMsg,
+      link: "/student/schedule",
+    }));
+    if (teacherInfo?.userId) {
+      notifRows.push({
+        userId: teacherInfo.userId,
+        type: "SCHEDULE_CHANGE",
+        title: scheduleId
+          ? `Jadwal Mengajar ${classroomInfo?.name ?? ""} Diperbarui`
+          : `Jadwal Mengajar Baru: ${classroomInfo?.name ?? ""}`,
+        message: notifMsg,
+        link: "/teacher/schedule",
+      });
+    }
+    if (notifRows.length > 0) {
+      await prisma.notification.createMany({ data: notifRows });
+    }
+
     await logActivity({
       actorId: admin.id,
       action: scheduleId ? "ROOM_SCHEDULE_UPDATED" : "ROOM_SCHEDULE_CREATED",
@@ -2395,9 +2600,17 @@ export async function saveRoomScheduleAction(
       summary: `${scheduleId ? "Memperbarui" : "Menambahkan"} jadwal di ${room.name} (${d.startTime}–${d.endTime}).`,
     });
 
-    revalidatePath("/admin/scheduling");
-    revalidatePath("/teacher/schedule");
-    revalidatePath("/student/schedule");
+    for (const path of [
+      "/admin/scheduling",
+      "/admin/dashboard",
+      "/teacher/schedule",
+      "/teacher/dashboard",
+      "/teacher/classes",
+      "/student/schedule",
+      "/student/dashboard",
+    ]) {
+      revalidatePath(path);
+    }
     return { success: true, data: { id: result.id } };
   } catch (error) {
     return {
@@ -2443,7 +2656,11 @@ export async function bulkSaveRoomSchedulesAction(input: {
     }),
     prisma.subject.findMany({ select: { id: true, name: true } }),
     prisma.teacherAssignment.findMany({
-      where: { classroomId: input.classroomId, isActive: true },
+      where: {
+        classroomId: input.classroomId,
+        isActive: true,
+        academicYear: { isCurrent: true },
+      },
       select: { subjectId: true, teacherId: true },
     }),
   ]);
@@ -2496,12 +2713,24 @@ export async function bulkSaveRoomSchedulesAction(input: {
         if (classConflict) {
           throw new Error(`kelas sudah dijadwalkan di ${classConflict.room.name}`);
         }
+        const resolvedTeacherId = teacherBySubject.get(item.subjectId) ?? null;
+        if (resolvedTeacherId) {
+          const teacherConflict = await tx.roomSchedule.findFirst({
+            where: { ...overlap, teacherId: resolvedTeacherId },
+            include: { classroom: { select: { name: true } } },
+          });
+          if (teacherConflict) {
+            throw new Error(
+              `guru pengajar sedang mengajar kelas ${teacherConflict.classroom.name}`
+            );
+          }
+        }
         const row = await tx.roomSchedule.create({
           data: {
             roomId,
             classroomId: input.classroomId,
             subjectId: item.subjectId,
-            teacherId: teacherBySubject.get(item.subjectId) ?? null,
+            teacherId: resolvedTeacherId,
             semesterId: input.semesterId,
             title: null,
             scheduleDate: today,
@@ -2533,6 +2762,49 @@ export async function bulkSaveRoomSchedulesAction(input: {
     }
   }
 
+  if (created > 0) {
+    const teacherIds = [...new Set(
+      input.items
+        .map((i) => teacherBySubject.get(i.subjectId))
+        .filter((x): x is string => Boolean(x))
+    )];
+    const [studentsInClass, teachersInvolved] = await Promise.all([
+      prisma.student.findMany({
+        where: {
+          classroomId: input.classroomId,
+          status: "ACTIVE",
+          user: { deletedAt: null },
+        },
+        select: { userId: true },
+      }),
+      teacherIds.length > 0
+        ? prisma.teacher.findMany({
+            where: { id: { in: teacherIds } },
+            select: { userId: true },
+          })
+        : Promise.resolve([]),
+    ]);
+    const bulkNotifs = [
+      ...studentsInClass.map((st) => ({
+        userId: st.userId,
+        type: "SCHEDULE_CHANGE" as const,
+        title: `Jadwal Pelajaran ${classroom.name} Diperbarui`,
+        message: `${created} slot jadwal mata pelajaran & ruangan baru saja ditetapkan.`,
+        link: "/student/schedule",
+      })),
+      ...teachersInvolved.map((t) => ({
+        userId: t.userId,
+        type: "SCHEDULE_CHANGE" as const,
+        title: `Jadwal Mengajar ${classroom.name}`,
+        message: `Admin menambahkan ${created} jadwal pelajaran untuk kelas ${classroom.name}.`,
+        link: "/teacher/schedule",
+      })),
+    ];
+    if (bulkNotifs.length > 0) {
+      await prisma.notification.createMany({ data: bulkNotifs });
+    }
+  }
+
   await logActivity({
     actorId: admin.id,
     action: "ROOM_SCHEDULE_BULK_CREATED",
@@ -2541,9 +2813,17 @@ export async function bulkSaveRoomSchedulesAction(input: {
     summary: `Mengisi ${created} jadwal massal untuk kelas ${classroom.name} (${skipped.length} dilewati).`,
   });
 
-  revalidatePath("/admin/scheduling");
-  revalidatePath("/teacher/schedule");
-  revalidatePath("/student/schedule");
+  for (const path of [
+    "/admin/scheduling",
+    "/admin/dashboard",
+    "/teacher/schedule",
+    "/teacher/dashboard",
+    "/teacher/classes",
+    "/student/schedule",
+    "/student/dashboard",
+  ]) {
+    revalidatePath(path);
+  }
   return { success: true, data: { created, skipped } };
 }
 
@@ -2551,6 +2831,16 @@ export async function cancelRoomScheduleAction(
   scheduleId: string
 ): Promise<ActionResult> {
   const { user: admin } = await requireSuperAdmin();
+  const existing = await prisma.roomSchedule.findUnique({
+    where: { id: scheduleId },
+    include: {
+      classroom: { select: { id: true, name: true } },
+      subject: { select: { name: true } },
+      room: { select: { name: true } },
+      teacher: { select: { userId: true } },
+    },
+  });
+
   await prisma.$transaction(async (tx) => {
     await tx.roomSchedule.update({
       where: { id: scheduleId },
@@ -2566,17 +2856,60 @@ export async function cancelRoomScheduleAction(
     });
   });
 
+  if (existing) {
+    const classStudents = await prisma.student.findMany({
+      where: {
+        classroomId: existing.classroomId,
+        status: "ACTIVE",
+        user: { deletedAt: null },
+      },
+      select: { userId: true },
+    });
+    const label = `${existing.subject?.name ?? existing.title ?? "Jadwal"} (${existing.startTime}–${existing.endTime}, ${existing.room.name})`;
+    const notifs = [
+      ...classStudents.map((st) => ({
+        userId: st.userId,
+        type: "SCHEDULE_CHANGE" as const,
+        title: `Jadwal ${existing.classroom.name} Dibatalkan`,
+        message: `${label} dibatalkan oleh admin.`,
+        link: "/student/schedule",
+      })),
+      ...(existing.teacher?.userId
+        ? [
+            {
+              userId: existing.teacher.userId,
+              type: "SCHEDULE_CHANGE" as const,
+              title: `Jadwal Mengajar ${existing.classroom.name} Dibatalkan`,
+              message: `${label} dibatalkan oleh admin.`,
+              link: "/teacher/schedule",
+            },
+          ]
+        : []),
+    ];
+    if (notifs.length > 0) {
+      await prisma.notification.createMany({ data: notifs });
+    }
+  }
+
   await logActivity({
     actorId: admin.id,
     action: "ROOM_SCHEDULE_CANCELLED",
     entityType: "RoomSchedule",
     entityId: scheduleId,
-    summary: `Membatalkan jadwal ruangan (${scheduleId}).`,
+    summary: `Membatalkan jadwal ruangan ${existing ? `${existing.classroom.name} - ${existing.room.name}` : scheduleId}.`,
   });
 
-  revalidatePath("/admin/scheduling");
-  revalidatePath("/teacher/schedule");
-  revalidatePath("/student/schedule");
+  for (const path of [
+    "/admin/scheduling",
+    "/admin/dashboard",
+    "/teacher/schedule",
+    "/teacher/dashboard",
+    "/teacher/classes",
+    "/student/schedule",
+    "/student/dashboard",
+  ]) {
+    revalidatePath(path);
+  }
   return { success: true };
 }
 

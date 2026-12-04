@@ -32,7 +32,10 @@ export default async function AdminReportsPage() {
       prisma.academicYear.findMany({ orderBy: { startDate: "desc" } }),
       prisma.major.findMany({ orderBy: { code: "asc" } }),
       prisma.gradeLevel.findMany({ orderBy: { order: "asc" } }),
-      prisma.classroom.findMany({ orderBy: { name: "asc" } }),
+      prisma.classroom.findMany({
+        where: { isActive: true, academicYear: { isCurrent: true } },
+        orderBy: { name: "asc" },
+      }),
       prisma.subject.findMany({ orderBy: { name: "asc" } }),
     ]);
 

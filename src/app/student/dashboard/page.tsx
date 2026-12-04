@@ -4,7 +4,9 @@ import {
   ArrowRight,
   BookOpen,
   Calendar,
+  CalendarDays,
   ClipboardCheck,
+  DoorOpen,
 } from "lucide-react";
 import { requireStudent } from "@/lib/session";
 import { prisma } from "@/lib/db";
@@ -273,6 +275,66 @@ export default async function StudentDashboardPage() {
           </CardContent>
         </Card>
       </div>
+
+      {/* Jadwal Pelajaran & Ruangan Kelas */}
+      <Card>
+        <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
+          <div>
+            <CardTitle className="text-base font-semibold">
+              Jadwal Pelajaran &amp; Ruangan
+            </CardTitle>
+            <CardDescription>
+              Jadwal aktif {student.classroom?.name ?? "kelas Anda"} minggu ini
+            </CardDescription>
+          </div>
+          <Button asChild variant="ghost" size="sm">
+            <Link href="/student/schedule">
+              Jadwal Lengkap
+              <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
+            </Link>
+          </Button>
+        </CardHeader>
+        <CardContent>
+          {data.schedules.length === 0 ? (
+            <div className="py-6 text-center text-sm text-muted-foreground">
+              <CalendarDays className="mx-auto mb-2 h-5 w-5" />
+              Belum ada jadwal ruangan untuk kelas Anda saat ini.
+            </div>
+          ) : (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {data.schedules.slice(0, 6).map((sc) => {
+                const dayLabel =
+                  ["", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"][
+                    sc.dayOfWeek
+                  ] ?? `Hari ${sc.dayOfWeek}`;
+                return (
+                  <div
+                    key={sc.id}
+                    className="rounded-lg border border-border p-3 text-xs space-y-1"
+                  >
+                    <div className="flex items-center justify-between font-semibold">
+                      <span>{dayLabel}</span>
+                      <span className="font-mono text-primary">
+                        {sc.startTime}–{sc.endTime}
+                      </span>
+                    </div>
+                    <p className="truncate text-sm font-medium">
+                      {sc.subject?.name ?? sc.title ?? "Pelajaran"}
+                    </p>
+                    <p className="flex items-center gap-1.5 text-muted-foreground">
+                      <DoorOpen className="h-3.5 w-3.5" />
+                      <span>{sc.room.name}</span>
+                      {sc.teacher?.user.name ? (
+                        <span>&middot; {sc.teacher.user.name}</span>
+                      ) : null}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </CardContent>
+      </Card>
     </div>
   );
 }

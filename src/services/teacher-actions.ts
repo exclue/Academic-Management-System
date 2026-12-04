@@ -112,6 +112,8 @@ export async function saveTeacherAssignmentAction(
       subjectId: d.subjectId,
       classroomId: { in: d.classroomIds },
       isActive: true,
+      academicYear: { isCurrent: true },
+      classroom: { isActive: true },
     },
     select: { classroomId: true },
   });

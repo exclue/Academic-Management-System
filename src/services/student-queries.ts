@@ -90,7 +90,11 @@ export async function getStudentAssignmentsList(
       orderBy: { dueDate: "asc" },
     }),
     prisma.teacherAssignment.findMany({
-      where: { classroomId, isActive: true },
+      where: {
+        classroomId,
+        isActive: true,
+        academicYear: { isCurrent: true },
+      },
       select: { teacherId: true, subjectId: true },
     }),
   ]);
@@ -126,23 +130,44 @@ export async function getStudentDashboardData(student: {
   gradeLevelId: string;
   classroomId: string | null;
 }) {
-  const [assignments, grades, announcements, notifications] = await Promise.all([
-    getStudentAssignmentsList(student.id, student.classroomId),
-    prisma.grade.findMany({
-      where: { studentId: student.id },
-      include: {
-        assignment: { select: { maxScore: true, weight: true, title: true } },
-        subject: { select: { name: true } },
-      },
-      orderBy: { gradedAt: "desc" },
-    }),
-    getStudentTargetedAnnouncements(student),
-    prisma.notification.findMany({
-      where: { userId: student.userId },
-      orderBy: { createdAt: "desc" },
-      take: 5,
-    }),
-  ]);
+  const currentSemester = await prisma.semester.findFirst({
+    where: { isCurrent: true },
+    select: { id: true },
+  });
+
+  const [assignments, grades, announcements, notifications, schedules] =
+    await Promise.all([
+      getStudentAssignmentsList(student.id, student.classroomId),
+      prisma.grade.findMany({
+        where: { studentId: student.id },
+        include: {
+          assignment: { select: { maxScore: true, weight: true, title: true } },
+          subject: { select: { name: true } },
+        },
+        orderBy: { gradedAt: "desc" },
+      }),
+      getStudentTargetedAnnouncements(student),
+      prisma.notification.findMany({
+        where: { userId: student.userId },
+        orderBy: { createdAt: "desc" },
+        take: 5,
+      }),
+      student.classroomId
+        ? prisma.roomSchedule.findMany({
+            where: {
+              classroomId: student.classroomId,
+              status: "ACTIVE",
+              ...(currentSemester ? { semesterId: currentSemester.id } : {}),
+            },
+            include: {
+              room: { select: { name: true, floor: true } },
+              subject: { select: { name: true } },
+              teacher: { include: { user: { select: { name: true } } } },
+            },
+            orderBy: [{ dayOfWeek: "asc" }, { startMinutes: "asc" }],
+          })
+        : Promise.resolve([]),
+    ]);
 
   const totalAssignments = assignments.length;
   const submittedCount = assignments.filter((a) =>
@@ -189,6 +214,7 @@ export async function getStudentDashboardData(student: {
     recentGrades: grades.slice(0, 5),
     announcements,
     notifications,
+    schedules,
   };
 }
 
@@ -199,7 +225,11 @@ export async function getStudentGradebookData(
   const [taughtSubjects, allStudentGrades, semesters] = await Promise.all([
     classroomId
       ? prisma.teacherAssignment.findMany({
-          where: { classroomId, isActive: true },
+          where: {
+            classroomId,
+            isActive: true,
+            academicYear: { isCurrent: true },
+          },
           include: {
             subject: {
               select: { id: true, code: true, name: true, defaultWeight: true },

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, Award } from "lucide-react";
+import { ArrowLeft, Award, CalendarDays, DoorOpen } from "lucide-react";
 import { requireTeacher } from "@/lib/session";
 import { prisma } from "@/lib/db";
 import { Button } from "@/components/ui/button";
@@ -26,31 +26,51 @@ export default async function TeacherClassDetailPage({
   ]);
   if (!teaches && !isHomeroom) notFound();
 
-  const classroom = await prisma.classroom.findUnique({
-    where: { id },
-    include: {
-      major: { select: { name: true } },
-      students: {
-        where: { status: "ACTIVE" },
-        orderBy: { user: { name: "asc" } },
-        select: {
-          id: true,
-          nis: true,
-          interests: true,
-          skills: true,
-          user: { select: { name: true, email: true } },
-          achievements: {
-            select: {
-              id: true,
-              title: true,
-              level: true,
-              verificationStatus: true,
+  const currentSemester = await prisma.semester.findFirst({
+    where: { isCurrent: true },
+    select: { id: true },
+  });
+
+  const [classroom, classSchedules] = await Promise.all([
+    prisma.classroom.findUnique({
+      where: { id },
+      include: {
+        major: { select: { name: true } },
+        students: {
+          where: { status: "ACTIVE", user: { deletedAt: null } },
+          orderBy: { user: { name: "asc" } },
+          select: {
+            id: true,
+            nis: true,
+            interests: true,
+            skills: true,
+            user: { select: { name: true, email: true } },
+            achievements: {
+              select: {
+                id: true,
+                title: true,
+                level: true,
+                verificationStatus: true,
+              },
             },
           },
         },
       },
-    },
-  });
+    }),
+    prisma.roomSchedule.findMany({
+      where: {
+        classroomId: id,
+        status: "ACTIVE",
+        ...(currentSemester ? { semesterId: currentSemester.id } : {}),
+      },
+      include: {
+        room: { select: { name: true } },
+        subject: { select: { name: true } },
+        teacher: { include: { user: { select: { name: true } } } },
+      },
+      orderBy: [{ dayOfWeek: "asc" }, { startMinutes: "asc" }],
+    }),
+  ]);
 
   if (!classroom) notFound();
 
@@ -67,7 +87,7 @@ export default async function TeacherClassDetailPage({
         </Link>
       </Button>
 
-      <div>
+      <div className="space-y-1">
         <div className="flex flex-wrap items-center gap-2">
           <h1 className="text-2xl font-bold tracking-tight">{classroom.name}</h1>
           {isHomeroom && <Badge>Wali Kelas</Badge>}
@@ -77,6 +97,46 @@ export default async function TeacherClassDetailPage({
           (urut absen A–Z)
         </p>
       </div>
+
+      {classSchedules.length > 0 ? (
+        <div className="rounded-xl border border-border bg-card p-4 space-y-2.5">
+          <div className="flex items-center gap-2 text-sm font-semibold">
+            <CalendarDays className="h-4 w-4 text-primary" />
+            <span>Jadwal &amp; Ruangan Kelas {classroom.name}</span>
+          </div>
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {classSchedules.map((sc) => {
+              const dayName =
+                ["", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"][
+                  sc.dayOfWeek
+                ] ?? `Hari ${sc.dayOfWeek}`;
+              return (
+                <div
+                  key={sc.id}
+                  className="rounded-lg border border-border px-3 py-2 text-xs space-y-0.5"
+                >
+                  <div className="flex items-center justify-between font-semibold">
+                    <span>{dayName}</span>
+                    <span className="font-mono text-primary">
+                      {sc.startTime}–{sc.endTime}
+                    </span>
+                  </div>
+                  <p className="truncate font-medium">
+                    {sc.subject?.name ?? sc.title ?? "Pelajaran"}
+                  </p>
+                  <p className="flex items-center gap-1 text-muted-foreground">
+                    <DoorOpen className="h-3 w-3" />
+                    <span>{sc.room.name}</span>
+                    {sc.teacher?.user.name ? (
+                      <span>&middot; {sc.teacher.user.name}</span>
+                    ) : null}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
 
       <SearchableBlock placeholder="Cari nama atau NIS siswa...">
       <div className="divide-y divide-border rounded-xl border border-border bg-card">

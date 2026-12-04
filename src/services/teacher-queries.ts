@@ -32,15 +32,24 @@ export async function getTeacherAssignmentsContext(teacherId: string) {
 }
 
 export async function getTeacherDashboardData(teacherId: string) {
+  const [assignmentsContext, currentSemester] = await Promise.all([
+    getTeacherAssignmentsContext(teacherId),
+    prisma.semester.findFirst({ where: { isCurrent: true }, select: { id: true } }),
+  ]);
+
+  const taughtPairs = assignmentsContext.teacherAssignments.map((ta) => ({
+    classroomId: ta.classroomId,
+    subjectId: ta.subjectId,
+    teacherId: null as string | null,
+  }));
+
   const [
-    assignmentsContext,
     activeAssignments,
     pendingSubmissions,
     recentSubmissions,
     allGrades,
     teachingSchedules,
   ] = await Promise.all([
-    getTeacherAssignmentsContext(teacherId),
     prisma.assignment.findMany({
       where: { teacherId, status: "PUBLISHED" },
       include: {
@@ -83,7 +92,12 @@ export async function getTeacherDashboardData(teacherId: string) {
       },
     }),
     prisma.roomSchedule.findMany({
-      where: { teacherId, status: "ACTIVE" },
+      where: {
+        status: "ACTIVE",
+        ...(currentSemester ? { semesterId: currentSemester.id } : {}),
+        classroom: { isActive: true, academicYear: { isCurrent: true } },
+        OR: [{ teacherId }, ...taughtPairs],
+      },
       include: {
         room: { select: { name: true, floor: true } },
         classroom: { select: { name: true } },

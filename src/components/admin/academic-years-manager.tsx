@@ -10,10 +10,12 @@ import {
   Clock,
   GraduationCap,
   Lock,
+  RotateCcw,
   Search,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
+  recoverCurrentAcademicPeriodAction,
   setActiveSemesterAction,
   startNewAcademicYearAction,
 } from "@/services/admin-actions";
@@ -61,6 +63,7 @@ interface AcademicYearsManagerProps {
     nowIso: string;
     academicYearName: string;
     semesterLabel: "Ganjil" | "Genap";
+    canRecoverToRealTime: boolean;
   };
   years: AcademicYearRow[];
   grades: GradeInfo[];
@@ -92,6 +95,7 @@ export function AcademicYearsManager({
   const [showRetained, setShowRetained] = useState(false);
   const [q, setQ] = useState("");
   const [confirmStart, setConfirmStart] = useState(false);
+  const [confirmRecover, setConfirmRecover] = useState(false);
   const [confirmSemester, setConfirmSemester] = useState<{
     id: string;
     name: string;
@@ -208,6 +212,32 @@ export function AcademicYearsManager({
           </span>
         </div>
       </div>
+
+      {realTimeInfo.canRecoverToRealTime ? (
+        <div className="flex flex-col gap-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-2.5 text-sm text-amber-900 dark:text-amber-200">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <div>
+              <p className="font-semibold">
+                Tahun ajaran aktif berbeda dengan periode berjalan ({realTimeInfo.academicYearName} · {realTimeInfo.semesterLabel}).
+              </p>
+              <p className="text-xs opacity-90">
+                Tahun ajaran lama terkunci permanen agar tidak mundur, tetapi jika salah pencet Anda dapat mengembalikan status aktif ke tahun ajaran sekarang.
+              </p>
+            </div>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            className="shrink-0 border-amber-600/40 bg-background hover:bg-amber-500/10"
+            disabled={isPending}
+            onClick={() => setConfirmRecover(true)}
+          >
+            <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
+            Pulihkan ke TA {realTimeInfo.academicYearName}
+          </Button>
+        </div>
+      ) : null}
 
       {/* Mulai tahun ajaran baru */}
       <section className="space-y-5 rounded-2xl border border-border bg-card p-4 sm:p-6">
@@ -517,6 +547,29 @@ export function AcademicYearsManager({
         destructive={false}
         loading={isPending}
         onConfirm={handleStart}
+      />
+
+      <ConfirmDialog
+        open={confirmRecover}
+        onOpenChange={setConfirmRecover}
+        title={`Pulihkan periode aktif ke ${realTimeInfo.academicYearName} (${realTimeInfo.semesterLabel})?`}
+        description="Hanya mengembalikan penanda tahun ajaran & semester aktif ke waktu sekarang jika sebelumnya salah pilih atau uji coba."
+        confirmLabel="Ya, Pulihkan Sekarang"
+        destructive={false}
+        loading={isPending}
+        onConfirm={() => {
+          startTransition(async () => {
+            const res = await recoverCurrentAcademicPeriodAction();
+            setConfirmRecover(false);
+            if (!res.success || !res.data) {
+              toast.error(res.error ?? "Gagal memulihkan tahun ajaran berjalan");
+              return;
+            }
+            toast.success(
+              `Dipulihkan ke ${res.data.academicYearName} Semester ${res.data.semesterName}`
+            );
+          });
+        }}
       />
 
       <ConfirmDialog

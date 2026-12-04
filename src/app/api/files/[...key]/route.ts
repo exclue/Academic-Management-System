@@ -18,13 +18,15 @@ const MIME_BY_EXT: Record<string, string> = {
 };
 
 export async function GET(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ key: string[] }> }
 ) {
   const session = await getApiSession();
   if (!session.user) {
     return NextResponse.json({ error: session.error }, { status: session.status });
   }
+
+  const asAttachment = new URL(request.url).searchParams.get("download") === "1";
 
   const { key } = await context.params;
   if (!key || key.length === 0) {
@@ -48,7 +50,7 @@ export async function GET(
       status: 200,
       headers: {
         "Content-Type": contentType,
-        "Content-Disposition": `inline; filename="${filename}"`,
+        "Content-Disposition": `${asAttachment ? "attachment" : "inline"}; filename="${filename}"`,
         "Cache-Control": "private, max-age=3600",
       },
     });

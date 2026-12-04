@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { signOut } from "@/lib/auth-client";
+import { toProtectedFileUrl } from "@/lib/file-url";
 import { cn } from "@/lib/utils";
 import { Logo } from "@/components/shared/logo";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
@@ -283,7 +284,7 @@ export function AmsShell({
               >
                 <Avatar className="h-7 w-7">
                   {user.image ? (
-                    <AvatarImage src={user.image} alt={user.name} />
+                    <AvatarImage src={toProtectedFileUrl(user.image)} alt={user.name} />
                   ) : null}
                   <AvatarFallback className="bg-primary/15 text-primary text-xs font-semibold">
                     {getInitials(user.name)}
